@@ -4,9 +4,9 @@ namespace pen
 /// The ink steps back while the AI works.
 const WAITING: f64 = 0.78
 
-/// What a new mark waits for: the button to come up, the pictures and what you said, or the clipboard. Then its card is
-/// up to date by itself.
-@derive(Copy, Eq) enum Phase { Drawing, Hearing, Copying, Ready }
+/// What a new mark waits for: the button to come up, then the pictures and what you said. Then its card is up to
+/// date by itself.
+@derive(Copy, Eq) enum Phase { Drawing, Hearing, Ready }
 
 /// Where a message is: it needs a conversation, one that's being made, or for OpenCode to be ready.
 @derive(Copy, Eq) enum Step { Rest, Choose, Create, Prepare }
@@ -217,7 +217,7 @@ fn saved(mut a: App, task: u64, ok: bool) needs { World } {
     let s = a.saves.remove(n) catch { std.NotFound => return }
     if !ok { log(a, if s.path.is_empty() { "The picture wasn't copied." } else { "${s.path} wasn't saved." }) }
     if !ok && spot(a, s.mark) is .Some(i) { a.marks[i].files.retain { f => f != s.path } }
-    if s.path.is_empty() { copied(mut a, s.mark, if ok { "" } else { "not copied, another app is using the clipboard" }) }
+    if s.path.is_empty() { copied(mut a, s.mark, ok) }
 }
 
 /// What a copy shows: what a ring goes round, without the ring. For other marks, the mark and what's around it.
@@ -233,18 +233,21 @@ fn copy_marked(mut a: App, i: u64) needs { World } {
     save_part(mut a, id, part, ink, area, 0x7fffffff, "")
 }
 
-/// It's on the clipboard, or not. If nothing was said, that's all, but the card offers to ask about it after all.
-fn copied(mut a: App, id: u64, why: str) needs { Native } {
+/// It's on the clipboard, or not. If nothing was said that may be all, so the card doesn't stay for long.
+fn copied(mut a: App, id: u64, ok: bool) needs { Native } {
     let .Some(i) = spot(a, id) else { return }
-    a.marks[i].card.copied_at = Native.now()
-    a.marks[i].card.copied = why.is_empty()
-    if a.marks[i].phase != Phase.Copying { return }
-    let note = if why.is_empty() { a.marks[i].why.clone() } else { why.clone() }
-    keep_snip(a, i)
-    a.marks[i].phase = .Ready
+    let now = Native.now()
+    a.marks[i].card.copied_at = now
+    a.marks[i].card.copied = ok
+    if ok && a.marks[i].close_at > 0.0 { a.marks[i].close_at = now + 1.5 }
+}
+
+/// Nothing was said, so the card offers to ask about it or copy it, and goes after a while.
+fn offer_card(mut a: App, i: u64) needs { Native } {
     a.marks[i].naming = true
-    a.marks[i].close_at = Native.now() + 4.5
+    a.marks[i].close_at = Native.now() + 7.0
     refresh(mut a.marks[i], Native.now())
+    let note = a.marks[i].why.clone()
     if !note.is_empty() { listen_on(mut a.marks[i].card, false, note) }
 }
 
@@ -732,7 +735,8 @@ fn step_mark(mut a: App, id: u64, now: f64) needs { World } {
         if said.is_empty() && a.marks[i].point { close_mark(mut a, id); return }
         if a.marks[i].point { open_card(mut a, i) }
         a.marks[i].phase = .Ready
-        if said.is_empty() { a.marks[i].phase = .Copying; copy_marked(mut a, i) } else { keep_snip(a, i); say(mut a, i, said) }
+        keep_snip(a, i)
+        if said.is_empty() { offer_card(mut a, i) } else { say(mut a, i, said) }
     }
     let .Some(i) = spot(a, id) else { return }
     if a.marks[i].naming {

@@ -9,8 +9,8 @@ There's no download, so you [build it yourself](#build-and-run). It's a personal
 | Do this | To |
 | --- | --- |
 | Hold the pen button, draw, talk while you still hold it, then let go | Ask or tell OpenCode something about what you marked |
-| Mark without saying anything | Copy it as a plain picture. On the card you can still pick a conversation and ask about it. |
-| Click the two sheets on the card | Copy what you marked as a plain picture, also after you've asked about it. What a ring goes round is copied without the ring. |
+| Mark without saying anything | Only open the card, to copy what you marked or ask about it. It goes by itself after a few seconds. |
+| Click the two sheets on the card | Copy what you marked as a plain picture, at any time while the card is open. What a ring goes round is copied without the ring. |
 | Click a reply, or point at the card and press its number | Answer |
 | Click the microphone on the card, talk, and click it again | Ask or reply by voice. You can also hold it, or hold the pen button on the card, and let go when you're done. |
 | Type in the card's field | Ask or reply in writing |
