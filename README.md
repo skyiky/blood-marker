@@ -134,6 +134,7 @@ Pictures of each step are saved to `blood-marker-try` in the temp folder, or to 
 | `caps` | Taps and holds Caps Lock, together with F13. Quit the pen first, and leave the mouse alone. |
 | `mouse`, `key` | Uses real mouse and key presses, with the forward button or F13. Quit the pen first. Stops if you move the mouse. |
 | `ink`, `card`, `picture` | Draws test marks, cards, or the picture above |
+| `sound` | Plays the sound that says when you can talk, four times |
 | `speed` | Measures how long drawing takes |
 | `microphone` | Records you for four seconds, and says how loud that was and what Hex understood |
 

@@ -431,7 +431,7 @@ fn flag(on: bool) -> u32 { if on { 1 } else { 0 } }
 fn menu(mut a: App, item: u32) needs { World } {
     match item {
         1 => { a.checks = !a.checks; change_setting(a.home, "check", yes_no(a.checks)) }
-        2 => { a.cues = !a.cues; Native.voice_cue(flag(a.cues)); change_setting(a.home, "sound", yes_no(a.cues)) }
+        2 => { a.cues = !a.cues; Native.voice_cue(flag(a.cues)); if a.cues && a.recording == 0 { Native.voice_try_cue() }; change_setting(a.home, "sound", yes_no(a.cues)) }
         3 => { let _ = Native.login(if Native.login(0) == 1 { 2 } else { 1 }) }
         4 => { a.paused = !a.paused; let _ = pen_abort(mut a); Native.pause(flag(a.paused)) }
         5 => a.done = true

@@ -49,6 +49,7 @@ extern service Native {
     fn shot_only(a: Area) = "pen_shot_only"
 
     fn voice_cue(on: u32) = "pen_voice_cue"
+    fn voice_try_cue() = "pen_voice_try_cue"
     fn voice_start(microphone: [u8]) -> u32 = "pen_voice_start"
     fn voice_level() -> f32 = "pen_voice_level"
     fn voice_stop(id: u32) = "pen_voice_stop"
