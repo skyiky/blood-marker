@@ -76,7 +76,8 @@ struct Mark {
 fn Mark.has_card(m: Mark) -> bool { m.card.hwnd != 0 }
 fn Mark.has_ink(m: Mark) -> bool { m.ink.hwnd != 0 }
 fn Mark.resting(m: Mark) -> bool { m.over || !m.trouble.is_empty() }
-fn Mark.pointed(m: Mark) -> bool { m.card.pointed || m.card.field.on }
+/// It's being used, or something in its field isn't sent yet.
+fn Mark.pointed(m: Mark) -> bool { m.card.pointed || m.card.field.on || !m.card.field.text.is_empty() }
 
 /// Where a mark is in the list.
 fn spot(a: App, id: u64) -> Option<u64> {
@@ -257,7 +258,7 @@ fn keep_snip(a: App, i: u64) needs { Native } { Native.shot_keep(a.marks[i].id, 
 /// The pen button is held on a card, so it's a reply.
 fn hold_card(mut a: App, id: u64) needs { World } {
     a.held = id
-    talk_on(mut a, id, "listening, let go to send")
+    talk_on(mut a, id, if a.checks { "listening, let go when done" } else { "listening, let go to send" })
 }
 
 fn talk_on(mut a: App, id: u64, note: str) needs { World } {
@@ -294,7 +295,13 @@ fn heard(mut a: App, id: u64, reply: bool, said: str, why: str) needs { World } 
     listen_on(mut a.marks[i].card, false, if !said.is_empty() { "" } else if why.is_empty() { "didn't catch that" } else { why.clone() })
     if said.is_empty() { return }
     let all = take_said(mut a.marks[i].card, said)
-    typed(mut a, id, all)
+    if a.checks { draft(mut a, i, all) } else { typed(mut a, id, all) }
+}
+
+/// Hex can get words wrong, so they wait in the card's field until you send them.
+fn draft(mut a: App, i: u64, text: str) needs { Native } {
+    put_draft(mut a.marks[i].card, text)
+    if a.shy { a.marks[i].card.eager = false }
 }
 
 // ---------------------------------------------------------------- what's done on a card
@@ -308,7 +315,9 @@ fn act_on(mut a: App, id: u64, act: Act) needs { World } {
         .Copy => if spot(a, id) is .Some(i) { copy_marked(mut a, i) }
         .Close => close_mark(mut a, id)
         .Back => take_back(mut a, id)
-        .Mic | .MicUp => if a.replying == id { heard_reply(mut a, id) } else { talk_on(mut a, id, "listening, click again to send") }
+        // There's nothing left to send.
+        .Cleared => if spot(a, id) is .Some(i) && !a.marks[i].started { close_mark(mut a, id) }
+        .Mic | .MicUp => if a.replying == id { heard_reply(mut a, id) } else { talk_on(mut a, id, if a.checks { "listening, click again when done" } else { "listening, click again to send" }) }
     }
 }
 
@@ -736,7 +745,11 @@ fn step_mark(mut a: App, id: u64, now: f64) needs { World } {
         if a.marks[i].point { open_card(mut a, i) }
         a.marks[i].phase = .Ready
         keep_snip(a, i)
-        if said.is_empty() { offer_card(mut a, i) } else { say(mut a, i, said) }
+        if said.is_empty() { offer_card(mut a, i) } else if !a.checks { say(mut a, i, said) } else {
+            a.marks[i].naming = true
+            refresh(mut a.marks[i], now)
+            draft(mut a, i, said)
+        }
     }
     let .Some(i) = spot(a, id) else { return }
     if a.marks[i].naming {

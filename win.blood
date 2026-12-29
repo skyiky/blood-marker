@@ -15,6 +15,7 @@ extern service Native {
     fn draw(hwnd: u64, px: [u32], stride: u64, part: Area) = "pen_draw"
     fn place(hwnd: u64, at: Area, alpha: u32, fresh: Area) = "pen_place"
     fn focus(hwnd: u64, on: u32) -> u64 = "pen_focus"
+    fn foremost() -> u64 = "pen_foremost"
     fn front(hwnd: u64) = "pen_front"
     fn caret(hwnd: u64, x: i32, y: i32) = "pen_caret"
     fn cursor(shape: u32) = "pen_cursor"
@@ -31,7 +32,7 @@ extern service Native {
     fn paste(mut out: [u8]) -> u64 = "pen_paste"
     fn login(mode: u32) -> u32 = "pen_login"
     fn tray(px: [u32], size: u32, note: [u8]) = "pen_tray"
-    fn tray_ticks(paused: u32, login: u32) = "pen_tray_ticks"
+    fn tray_ticks(ticks: u32) = "pen_tray_ticks"
     fn tray_end() = "pen_tray_end"
 
     fn watch(sides: u32, keys: [u32]) -> u32 = "pen_watch"
@@ -47,6 +48,7 @@ extern service Native {
     fn shot_drop(id: u64) = "pen_shot_drop"
     fn shot_only(a: Area) = "pen_shot_only"
 
+    fn voice_cue(on: u32) = "pen_voice_cue"
     fn voice_start(microphone: [u8]) -> u32 = "pen_voice_start"
     fn voice_level() -> f32 = "pen_voice_level"
     fn voice_stop(id: u32) = "pen_voice_stop"

@@ -65,3 +65,25 @@ test "text in the field can be edited" {
         assert f.text == "one three" && f.at == 0
     }
 }
+
+test "a long text in the field breaks into lines" {
+    provide { Native } {
+        let _ = Native.type_start(std.bytes.of_str(FONTS))
+        let f = Field { on: true, size: 20.0 }
+        put_text(mut f, "aaaa bbbb cccc dddddddddddd")
+        f.most = wide_of(f, 0, 10)
+        let lines = lines_of(f)
+        // The last word is longer than a line.
+        assert lines.len() == 4 && lines[0].0 == 0 && lines[0].1 == 10 && lines[1].1 == 15 && lines[2].1 == 25 && lines[3].1 == 27
+        for l in lines { assert wide_of(f, l.0, l.0 + std.text.trim_end(f.text[l.0..l.1]).len()) <= f.most }
+        field_key(mut f, KEY_HOME, true, false)
+        field_key(mut f, KEY_DOWN, false, false)
+        assert f.at == 10
+        field_key(mut f, KEY_END, false, false)
+        assert f.at == 14
+        field_key(mut f, KEY_UP, false, false)
+        assert f.at == 4
+        field_key(mut f, KEY_END, true, false)
+        assert f.at == 27 && place_at(f, P { x: 0.0, y: 45.0 }, 20.0) == 15
+    }
+}

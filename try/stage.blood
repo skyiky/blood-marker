@@ -182,6 +182,8 @@ fn play(what: str, dir: str, data: str) -> u8 needs { Lab } {
     if Native.begin(std.bytes.of_str("BloodMarkerTry")) == 0 { std.sys.Stdio.eprintln("Another try-out is running."); return 1 }
     let s = Stage { a: new_app("$dir\\data", dir, data), dir: dir.clone() }
     s.a.forgets = true
+    s.a.checks = false
+    s.a.shy = true
     s.a.server = SERVER
     s.a.memory = []
     std.sys.Fs.write_atomic("$dir\\opencode.json", std.bytes.of_str("{\"permissions\":[{\"action\":\"blood-marker-*\",\"resource\":\"*\",\"effect\":\"ask\"}]}")) catch { std.sys.IoError { .. } => {} }
@@ -205,6 +207,7 @@ fn play(what: str, dir: str, data: str) -> u8 needs { Lab } {
             "needs" => needs_test(mut s)
             "rough" => rough_test(mut s)
             "caps" => caps_test(mut s)
+            "check" => check_test(mut s)
             _ => mouse_test(mut s, what == "key")
         }
         note("${slowest(s)}, ${taken_now()}")
@@ -293,6 +296,57 @@ fn marks_test(mut s: Stage) needs { Lab } {
     pass(mut s, 0.5)
     let left = pictures_left(s)
     check(mut s, left == 0, "the pictures are gone: $left")
+}
+
+fn field_text(s: Stage) -> str { let i = last(s); if i >= s.a.marks.len() { "" } else { s.a.marks[i].card.field.text.clone() } }
+fn on_card(mut s: Stage, kind: u32, key: u32) needs { World } { let i = last(s); if i < s.a.marks.len() { let hwnd = s.a.marks[i].card.hwnd; take_event(mut s.a, Event { kind, hwnd, key, time: Native.now() }) } }
+
+/// Has what was said wait on the card, corrects it, and sends it. This takes the keyboard for a moment.
+fn check_test(mut s: Stage) needs { Lab } {
+    s.a.checks = true
+    s.a.shy = false
+    let front = Try.front()
+    draw_mark(mut s, "loud", s.ring(), 0.8, 3.6, "")
+    let ok = until(mut s, 6.0, { s => !field_text(s).is_empty() })
+    pass(mut s, 1.0)
+    look(mut s, "c1-draft")
+    check(mut s, ok && state(s) == "waiting" && s.a.marks[last(s)].last.id.is_empty(), "what was said waits: ${field_text(s)}")
+    let i = last(s)
+    if i >= s.a.marks.len() { return }
+    check(mut s, s.a.marks[i].card.field.on && Try.front() == s.a.marks[i].card.hwnd, "the card has the keyboard")
+    pass(mut s, 9.0)
+    check(mut s, !field_text(s).is_empty(), "and it's still there after a while")
+    for c in " Answer with the word banana, and nothing else.".chars() { on_card(mut s, EV_LETTER, c) }
+    pass(mut s, 0.3)
+    look(mut s, "c2-corrected")
+    for c in " And this only makes it longer, to see how a text looks that needs more lines than the field on the card has room for, which is when it scrolls.".chars() { on_card(mut s, EV_LETTER, c) }
+    on_card(mut s, EV_KEY, KEY_UP)
+    pass(mut s, 0.3)
+    look(mut s, "c3-long")
+    click(mut s, .Send, 0.0)
+    pass(mut s, 0.3)
+    check(mut s, state(s) == "working" && Try.front() == front, "the arrow sends it, and the keyboard goes back")
+    answered(mut s, "the corrected remark")
+    check(mut s, std.text.ascii_lower_str(reads(s)).contains("banana"), "it read the correction: ${reads(s)}")
+    s.a.speech = s.speech("brief")
+    click(mut s, .Mic, 0.0)
+    pass(mut s, 0.6)
+    look(mut s, "c4-listening")
+    click(mut s, .Mic, 0.0)
+    let ok = until(mut s, 6.0, { s => !field_text(s).is_empty() })
+    pass(mut s, 0.5)
+    check(mut s, ok && state(s) == "over", "a reply waits too: ${field_text(s)}")
+    on_card(mut s, EV_KEY, KEY_ENTER)
+    pass(mut s, 0.3)
+    check(mut s, state(s) == "working", "Enter sends it")
+    answered(mut s, "the reply")
+    esc(mut s)
+    draw_mark(mut s, "loud", s.other(), 0.8, 3.6, "")
+    let _ = until(mut s, 6.0, { s => !field_text(s).is_empty() })
+    pass(mut s, 0.5)
+    on_card(mut s, EV_KEY, KEY_ESC)
+    pass(mut s, 0.5)
+    check(mut s, s.a.marks.is_empty() && Try.front() == front, "Esc throws it away, and the keyboard goes back: ${texts(s)}")
 }
 
 /// Marks without a word, then picks a conversation and talks on the card.

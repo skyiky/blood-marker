@@ -200,9 +200,16 @@ uint64_t pen_focus(uint64_t hwnd, uint32_t on) {
     HWND h = (HWND)hwnd, front = GetForegroundWindow();
     LONG_PTR ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
     SetWindowLongPtrW(h, GWL_EXSTYLE, on ? ex & ~(LONG_PTR)WS_EX_NOACTIVATE : ex | WS_EX_NOACTIVATE);
-    if (on) { SetForegroundWindow(h); SetFocus(h); }
+    if (on) {
+        // Windows only lets the app come to the front that had the last input, and this empty one counts.
+        SendInput(1, &(INPUT){.type = INPUT_MOUSE}, sizeof(INPUT));
+        SetForegroundWindow(h);
+        SetFocus(h);
+    }
     return (uint64_t)front;
 }
+
+uint64_t pen_foremost(void) { return (uint64_t)GetForegroundWindow(); }
 
 // Gives the keyboard back to the app that had it.
 void pen_front(uint64_t hwnd) { SetForegroundWindow((HWND)hwnd); }
@@ -317,7 +324,7 @@ uint32_t pen_login(uint32_t mode) {
 
 static NOTIFYICONDATAW g_icon;
 static UINT g_taskbar;
-static volatile LONG g_paused, g_login;
+static volatile LONG g_ticks; // of the menu's items, the first one in the lowest bit
 
 static LRESULT CALLBACK tray_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == g_taskbar && m) Shell_NotifyIconW(NIM_ADD, &g_icon); // Explorer started again
@@ -325,9 +332,11 @@ static LRESULT CALLBACK tray_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         POINT p;
         GetCursorPos(&p);
         HMENU menu = CreatePopupMenu();
-        AppendMenuW(menu, g_paused ? MF_CHECKED : 0, 1, L"Pause");
-        AppendMenuW(menu, g_login ? MF_CHECKED : 0, 2, L"Start with Windows");
-        AppendMenuW(menu, 0, 3, L"Quit");
+        static const wchar_t *const kItems[] = {L"Check my words before sending", L"Sound when it starts listening", L"Start with Windows", L"Pause", L"Quit"};
+        for (int i = 0; i < 5; i++) {
+            if (i == 3) AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+            AppendMenuW(menu, g_ticks >> i & 1 ? MF_CHECKED : 0, (UINT_PTR)i + 1, kItems[i]);
+        }
         SetForegroundWindow(h); // or the menu wouldn't close by clicking elsewhere
         int pick = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_BOTTOMALIGN, p.x, p.y, 0, h, NULL);
         DestroyMenu(menu);
@@ -360,6 +369,6 @@ void pen_tray(const uint32_t *px, size_t n, uint32_t size, const uint8_t *note, 
     start_thread(tray_thread, NULL);
 }
 
-void pen_tray_ticks(uint32_t paused, uint32_t login) { g_paused = (LONG)paused; g_login = (LONG)login; }
+void pen_tray_ticks(uint32_t ticks) { g_ticks = (LONG)ticks; }
 
 void pen_tray_end(void) { if (g_icon.hWnd) Shell_NotifyIconW(NIM_DELETE, &g_icon); }

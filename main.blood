@@ -40,16 +40,30 @@ fn buttons_of(names: str) -> Buttons {
     all
 }
 
-fn chosen_button(home: str) -> str needs { std.sys.Fs } {
-    let path = "$home\\settings.txt"
-    let text = std.sys.Fs.read_text(path) catch {
-        std.sys.IoError { .. } => { std.sys.Fs.write_atomic(path, std.bytes.of_str("button = forward\n")) catch { std.sys.IoError { .. } => {} }; "" }
-        std.Malformed => ""
-    }
-    for line in text.lines() { let part = line.split("="); if part.len() == 2 && part[0].trim() == "button" && !part[1].trim().is_empty() { return part[1].trim() } }
-    "forward"
+fn settings_of(home: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text("$home\\settings.txt") catch { std.sys.IoError { .. } => "", std.Malformed => "" } }
+
+/// What a line such as "sound = yes" says, or what's usual.
+fn setting(text: str, name: str, usual: str) -> str {
+    for line in text.lines() { let part = line.split("="); if part.len() == 2 && part[0].trim() == name && !part[1].trim().is_empty() { return part[1].trim() } }
+    usual.clone()
 }
 
+/// The settings with one of them changed, and the rest as it was.
+fn with_setting(text: str, name: str, value: str) -> str {
+    let out = ""
+    let done = false
+    for line in text.lines() {
+        if line.trim().is_empty() { continue }
+        let mine = line.split("=")[0].trim() == name
+        if !mine { out.push("$line\n") } else if !done { out.push("$name = $value\n"); done = true }
+    }
+    if !done { out.push("$name = $value\n") }
+    out
+}
+
+fn change_setting(home: str, name: str, value: str) needs { std.sys.Fs } { std.sys.Fs.write_atomic("$home\\settings.txt", std.bytes.of_str(with_setting(settings_of(home), name, value))) catch { std.sys.IoError { .. } => {} } }
+
+fn yes_no(on: bool) -> str { if on { "yes" } else { "no" } }
 /// A drop of blood for the tray.
 fn tray_icon() -> Canvas {
     let c = new_canvas(64, 64)
@@ -77,7 +91,13 @@ fn run_pen(home: str, user: str, data: str) needs { World } {
     if Native.begin(std.bytes.of_str("BloodMarker")) == 0 { return }
     let a = new_app(home, user, data)
     Native.crashes(std.bytes.of_str("$home\\log.txt"))
-    let b = buttons_of(chosen_button(home))
+    // So that there's something to change.
+    for (name, usual) in [("button", "forward"), ("check", "yes"), ("sound", "yes")] { if setting(settings_of(home), name, "").is_empty() { change_setting(home, name, usual) } }
+    let chosen = settings_of(home)
+    a.checks = setting(chosen, "check", "yes") != "no"
+    a.cues = setting(chosen, "sound", "yes") != "no"
+    Native.voice_cue(flag(a.cues))
+    let b = buttons_of(setting(chosen, "button", "forward"))
     let taken = Native.watch(b.sides, b.keys)
     if taken != 0 {
         let at = b.keys.find_index({ k => k == taken })
@@ -85,7 +105,7 @@ fn run_pen(home: str, user: str, data: str) needs { World } {
     }
     let icon = tray_icon()
     Native.tray(icon.px, icon.w.to_u32(), std.bytes.of_str(b.wrong))
-    Native.tray_ticks(0, Native.login(0))
+    show_ticks(a)
     while !a.done { go(mut a) }
     Native.unwatch()
     Native.tray_end()

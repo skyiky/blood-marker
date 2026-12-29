@@ -1,4 +1,4 @@
-/// The text field on a card: one line, with a caret, a selection, the clipboard and undo.
+/// The text field on a card: one text over a few lines, with a caret, a selection, the clipboard and undo.
 namespace pen
 
 struct Field {
@@ -6,14 +6,16 @@ struct Field {
     /// The caret and the other end of the selection, in bytes.
     at: u64 = 0
     from: u64 = 0
-    /// How many pixels of the text are scrolled out on the left.
-    shift: f64 = 0.0
+    /// How large its letters are and how wide its lines, in pixels, as it was last drawn, and how many lines are above.
+    size: f64 = 0.0
+    most: f64 = 0.0
+    above: u64 = 0
     /// It has the keyboard.
     on: bool = false
     /// The mouse button is down in it, and when and where it last went down.
     pressed: bool = false
     click: f64 = 0.0
-    click_x: f64 = 0.0
+    click_at: P = P { x: 0.0, y: 0.0 }
     /// When the caret last moved, because it's visible right after that.
     since: f64 = 0.0
     /// The text and caret before each change.
@@ -26,13 +28,18 @@ const KEY_ESC: u32 = 0x1B
 const KEY_END: u32 = 0x23
 const KEY_HOME: u32 = 0x24
 const KEY_LEFT: u32 = 0x25
+const KEY_UP: u32 = 0x26
 const KEY_RIGHT: u32 = 0x27
+const KEY_DOWN: u32 = 0x28
 const KEY_DELETE: u32 = 0x2E
 const KEY_A: u32 = 0x41
 const KEY_C: u32 = 0x43
 const KEY_V: u32 = 0x56
 const KEY_X: u32 = 0x58
 const KEY_Z: u32 = 0x5A
+
+/// More lines than this scroll.
+const MOST_LINES: u64 = 7
 
 fn letter_after(text: str, at: u64) -> u64 {
     let i = std.num.min(at + 1, text.len())
@@ -66,7 +73,7 @@ fn put_text(mut f: Field, text: str) {
     f.from = f.at
 }
 
-fn clear_field(mut f: Field) { f = Field { on: f.on } }
+fn clear_field(mut f: Field) { f = Field { on: f.on, size: f.size, most: f.most } }
 
 fn move_caret(mut f: Field, to: u64, keep: bool) { f.at = to; if !keep { f.from = to } }
 
@@ -76,8 +83,15 @@ fn field_key(mut f: Field, key: u32, ctrl: bool, shift: bool) needs { Native } {
     match key {
         KEY_LEFT => move_caret(mut f, if a != b && !shift { a } else if ctrl { word_before(f.text, f.at) } else { letter_before(f.text, f.at) }, shift)
         KEY_RIGHT => move_caret(mut f, if a != b && !shift { b } else if ctrl { word_after(f.text, f.at) } else { letter_after(f.text, f.at) }, shift)
-        KEY_HOME => move_caret(mut f, 0, shift)
-        KEY_END => move_caret(mut f, f.text.len(), shift)
+        KEY_HOME => { let to = if ctrl { 0 } else { let l = lines_of(f); l[line_at(l, f.at)].0 }; move_caret(mut f, to, shift) }
+        KEY_END => { let to = if ctrl { f.text.len() } else { let l = lines_of(f); end_of(f, l, line_at(l, f.at)) }; move_caret(mut f, to, shift) }
+        KEY_UP | KEY_DOWN => {
+            let lines = lines_of(f)
+            let n = line_at(lines, f.at)
+            let x = wide_of(f, lines[n].0, f.at)
+            let to = if key == KEY_UP { if n == 0 { 0 } else { place_on(f, lines, n - 1, x) } } else if n + 1 == lines.len() { f.text.len() } else { place_on(f, lines, n + 1, x) }
+            move_caret(mut f, to, shift)
+        }
         KEY_BACK => { if a == b { f.from = if ctrl { word_before(f.text, f.at) } else { letter_before(f.text, f.at) } }; if f.at != f.from { put_text(mut f, "") } }
         KEY_DELETE => { if a == b { f.from = if ctrl { word_after(f.text, f.at) } else { letter_after(f.text, f.at) } }; if f.at != f.from { put_text(mut f, "") } }
         _ => {}
@@ -103,12 +117,43 @@ fn field_key(mut f: Field, key: u32, ctrl: bool, shift: bool) needs { Native } {
     }
 }
 
-/// The place in the text that's nearest to this many pixels from its beginning.
-fn place_at(text: str, x: f64, size: f64) -> u64 needs { Native } {
-    let (at, was): (u64, f64) = (0, 0.0)
-    while at < text.len() {
-        let next = letter_after(text, at)
-        let wide = Native.text_width(text[0..next], PLAIN, size.to_f32()).to_f64()
+fn wide_of(f: Field, from: u64, to: u64) -> f64 needs { Native } { if to <= from { 0.0 } else { Native.text_width(f.text[from..to], PLAIN, f.size.to_f32()).to_f64() } }
+
+/// Where each line begins and the next one does. They break between words, or in one that's longer than a line.
+fn lines_of(f: Field) -> Vec<(u64, u64)> needs { Native } {
+    let out: Vec<(u64, u64)> = []
+    let (from, at): (u64, u64) = (0, 0)
+    while at < f.text.len() && f.most > 0.0 {
+        let next = word_after(f.text, at)
+        let end = from + std.text.trim_end(f.text[from..next]).len()
+        if wide_of(f, from, end) <= f.most { at = next; continue }
+        if at > from { out.push((from, at)); from = at; continue }
+        let cut = letter_after(f.text, from)
+        while cut < end && wide_of(f, from, letter_after(f.text, cut)) <= f.most { cut = letter_after(f.text, cut) }
+        out.push((from, cut))
+        from = cut
+        at = cut
+    }
+    out.push((from, f.text.len()))
+    out
+}
+
+fn line_at(lines: Vec<(u64, u64)>, at: u64) -> u64 {
+    let n = lines.len() - 1
+    while n > 0 && lines[n].0 > at { n -= 1 }
+    n
+}
+
+/// The last place on a line. The one after that is on the next line already.
+fn end_of(f: Field, lines: Vec<(u64, u64)>, n: u64) -> u64 { if n + 1 == lines.len() { f.text.len() } else { letter_before(f.text, lines[n].1) } }
+
+/// The place on a line that's nearest to this many pixels from its beginning.
+fn place_on(f: Field, lines: Vec<(u64, u64)>, n: u64, x: f64) -> u64 needs { Native } {
+    let (from, end) = (lines[n].0, end_of(f, lines, n))
+    let (at, was): (u64, f64) = (from, 0.0)
+    while at < end {
+        let next = letter_after(f.text, at)
+        let wide = wide_of(f, from, next)
         if x < (was + wide) / 2.0 { return at }
         at = next
         was = wide
@@ -116,26 +161,31 @@ fn place_at(text: str, x: f64, size: f64) -> u64 needs { Native } {
     at
 }
 
+/// The place that's nearest to a point, from where the first visible line begins. `tall` is how tall a line is.
+fn place_at(f: Field, to: P, tall: f64) -> u64 needs { Native } {
+    let lines = lines_of(f)
+    let n = std.num.min(lines.len() - 1, f.above + (std.f64.max(0.0, to.y) / tall).to_u64())
+    place_on(f, lines, n, to.x)
+}
+
 /// The mouse button went down in the field. A double click takes the whole word.
-fn field_down(mut f: Field, x: f64, size: f64, shift: bool, now: f64) needs { Native } {
-    let to = place_at(f.text, x + f.shift, size)
-    let again = now - f.click < 0.45 && std.f64.abs(f.click_x - x) < 6.0
+fn field_down(mut f: Field, at: P, tall: f64, shift: bool, now: f64) needs { Native } {
+    let to = place_at(f, at, tall)
+    let again = now - f.click < 0.45 && at.minus(f.click_at).length() < 6.0
     move_caret(mut f, to, shift)
     if again && !f.text.is_empty() {
         f.from = word_before(f.text, letter_after(f.text, to))
         f.at = f.from + std.text.trim_end(f.text[f.from..word_after(f.text, f.from)]).len()
     }
     f.click = if again { 0.0 } else { now }
-    f.click_x = x
+    f.click_at = at
     f.pressed = !again
     f.since = now
 }
 
-/// Scrolls so that the caret is in view. Returns where that is, in pixels from the field's edge.
-fn caret_at(mut f: Field, size: f64, most: f64) -> f64 needs { Native } {
-    let x = Native.text_width(f.text[0..f.at], PLAIN, size.to_f32()).to_f64()
-    let all = Native.text_width(f.text, PLAIN, size.to_f32()).to_f64()
-    f.shift = std.f64.clamp(f.shift, 0.0, std.f64.max(0.0, all - most))
-    f.shift = std.f64.clamp(f.shift, std.f64.max(0.0, x - most), x)
-    x - f.shift
+/// Scrolls so that the caret is in view.
+fn follow_caret(mut f: Field, lines: Vec<(u64, u64)>) {
+    let n = line_at(lines, f.at)
+    f.above = std.num.min(f.above, lines.len().saturating_sub(MOST_LINES))
+    f.above = std.num.clamp(f.above, (n + 1).saturating_sub(MOST_LINES), n)
 }

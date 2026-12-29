@@ -31,6 +31,22 @@ static float loudness(const int16_t *s, size_t n) {
     return (float)fmin(1, fmax(0, level));
 }
 
+// Hex's "soft" sound (sound/LICENSE), and it again as loud as it's played.
+static const uint8_t kCue[] = {
+#embed "sound/start.wav"
+};
+#define CUE_HEAD 44
+static uint8_t g_cue[sizeof kCue];
+static volatile LONG g_cue_on;
+
+void pen_voice_cue(uint32_t on) {
+    if (on && !g_cue[0]) {
+        memcpy(g_cue, kCue, sizeof kCue);
+        for (size_t i = CUE_HEAD; i + 1 < sizeof kCue; i += 2) { int16_t s; memcpy(&s, kCue + i, 2); s = (int16_t)(s * 0.35); memcpy(g_cue + i, &s, 2); }
+    }
+    g_cue_on = (LONG)on;
+}
+
 static void hear(Take *t, const int16_t *s, size_t n) {
     if (t->n + n > t->cap) {
         size_t cap = (t->n + n) * 2;
@@ -39,6 +55,8 @@ static void hear(Take *t, const int16_t *s, size_t n) {
         t->at = more;
         t->cap = cap;
     }
+    // The microphone works, so now you can talk.
+    if (!t->n && n && !t->stop && g_cue_on) PlaySoundW((const wchar_t *)g_cue, NULL, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
     memcpy(t->at + t->n, s, n * 2);
     t->n += n;
     if (!t->stop) { InterlockedExchange(&g_loud, (LONG)(loudness(s, n) * 1000)); wake(); }

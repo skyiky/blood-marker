@@ -13,6 +13,13 @@ test "the button from the settings" {
     assert some.sides == 3 && some.wrong.contains("F25") && some.wrong.contains("others")
 }
 
+test "settings can be read and changed" {
+    let text = "button = F13, CapsLock\n\nsound = no\n"
+    assert setting(text, "button", "forward") == "F13, CapsLock" && setting(text, "sound", "yes") == "no" && setting(text, "check", "yes") == "yes"
+    assert with_setting(text, "sound", "yes") == "button = F13, CapsLock\nsound = yes\n"
+    assert with_setting("", "check", "no") == "check = no\n"
+}
+
 test "conversations come newest first, without archived ones" {
     let all = talks_in("{\"data\":[{\"id\":\"a\",\"title\":\"Old\",\"time\":{\"created\":5,\"busy\":10}},{\"id\":\"b\",\"title\":\"\",\"location\":{\"directory\":\"D:\\\\x\"},\"time\":{\"created\":20}}]}")
     assert all.len() == 2 && all[0].id == "b" && all[0].title == "New conversation" && all[0].folder == "D:\\x"

@@ -8,8 +8,8 @@ fn try_out(what: str, dir: str, data: str) -> u8 needs { Lab } {
         "picture" => save_picture(example_picture(), "$dir\\blood-marker.bmp")
         "speed" => speeds()
         "microphone" => std.sys.Stdio.eprintln(microphone(dir, data))
-        "marks" | "voice" | "windows" | "needs" | "rough" | "caps" | "mouse" | "key" => return play(what, dir, data)
-        _ => { std.sys.Stdio.eprintln("Choose one of: ink, card, picture, speed, microphone, marks, voice, windows, needs, rough, caps, mouse, key"); return 1 }
+        "marks" | "voice" | "windows" | "needs" | "rough" | "check" | "caps" | "mouse" | "key" => return play(what, dir, data)
+        _ => { std.sys.Stdio.eprintln("Choose one of: ink, card, picture, speed, microphone, marks, voice, windows, needs, rough, check, caps, mouse, key"); return 1 }
     }
     0
 }

@@ -8,13 +8,14 @@ There's no download, so you [build it yourself](#build-and-run). It's a personal
 
 | Do this | To |
 | --- | --- |
-| Hold the pen button, draw, talk while you still hold it, then let go | Ask or tell OpenCode something about what you marked |
+| Hold the pen button, draw, talk while you still hold it, then let go | Ask or tell OpenCode something about what you marked. A sound says when you can talk. |
+| Press Enter, or click the arrow | Send what you said. Until then it waits on the card, so you can correct it. To add to it, hold the pen button on the card and talk. |
 | Mark without saying anything | Only open the card, to copy what you marked or ask about it. It goes by itself after a few seconds. |
 | Click the two sheets on the card | Copy what you marked as a plain picture, at any time while the card is open. What a ring goes round is copied without the ring. |
 | Click a reply, or point at the card and press its number | Answer |
 | Click the microphone on the card, talk, and click it again | Ask or reply by voice. You can also hold it, or hold the pen button on the card, and let go when you're done. |
 | Type in the card's field | Ask or reply in writing |
-| Press Esc while drawing, in the first few seconds after, or while pointing at the card | Take the remark back. If OpenCode only started working because of it, it stops. |
+| Press Esc while drawing, in the first few seconds after, while correcting, or while pointing at the card | Take the remark back. If OpenCode only started working because of it, it stops. |
 | Click the conversation's name on the card | Send it to another conversation |
 | Click the × | Close the card. OpenCode carries on. |
 
@@ -50,7 +51,12 @@ This needs an x86-64 PC (not ARM) with:
 - OpenCode, and [Hex](https://hex.kitlangton.com) with a speech model. Without Hex you can still mark and type.
 
 If Blood or LLVM is somewhere else, change the paths in `dev.ps1`. The build runs the tests first.
-A drop of blood appears among the tray icons. Right-click it to pause the pen, start it with Windows, or quit.
+A drop of blood appears among the tray icons. Right-click it to change how the pen works:
+
+- **Check my words before sending:** without this, what you said is sent as soon as you let go.
+- **Sound when it starts listening**
+- **Start with Windows**
+- **Pause** and **Quit**
 
 ### The pen button
 
@@ -124,6 +130,7 @@ Pictures of each step are saved to `blood-marker-try` in the temp folder, or to 
 | `windows` | Checks which windows a picked conversation is remembered for |
 | `needs` | Answers permission requests and questions, also when OpenCode gets the answer first |
 | `rough` | Presses Esc and changes the conversation at every possible moment, and restarts OpenCode halfway |
+| `check` | Corrects what was said before it's sent. Takes the keyboard for a moment. |
 | `caps` | Taps and holds Caps Lock, together with F13. Quit the pen first, and leave the mouse alone. |
 | `mouse`, `key` | Uses real mouse and key presses, with the forward button or F13. Quit the pen first. Stops if you move the mouse. |
 | `ink`, `card`, `picture` | Draws test marks, cards, or the picture above |
@@ -132,4 +139,4 @@ Pictures of each step are saved to `blood-marker-try` in the temp folder, or to 
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The sound is from [Hex](https://github.com/anomalyco/hex), also [MIT](sound/LICENSE).

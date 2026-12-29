@@ -73,6 +73,9 @@ struct App {
     tracked: f64 = 0.0
     rest_at: f64 = 0.0
     paused: bool = false
+    /// What was said waits on the card until you send it, and there's a sound when the microphone listens.
+    checks: bool = true
+    cues: bool = true
     done: bool = false
     /// The slowest frame while drawing, in seconds.
     worst: f64 = 0.0
@@ -83,6 +86,8 @@ struct App {
     only: Area = Area {}
     speech: str = ""
     forgets: bool = false
+    /// Also for the try-out: cards leave the keyboard alone.
+    shy: bool = false
 }
 
 fn next_number(mut a: App) -> u64 { a.last_number += 1; a.last_number }
@@ -424,11 +429,19 @@ fn key_pressed(mut a: App, key: u32, now: f64) needs { World } {
 fn flag(on: bool) -> u32 { if on { 1 } else { 0 } }
 
 fn menu(mut a: App, item: u32) needs { World } {
-    if item == 1 { a.paused = !a.paused; let _ = pen_abort(mut a); Native.pause(flag(a.paused)) }
-    if item == 2 { let _ = Native.login(if Native.login(0) == 1 { 2 } else { 1 }) }
-    if item == 3 { a.done = true }
-    Native.tray_ticks(flag(a.paused), Native.login(0))
+    match item {
+        1 => { a.checks = !a.checks; change_setting(a.home, "check", yes_no(a.checks)) }
+        2 => { a.cues = !a.cues; Native.voice_cue(flag(a.cues)); change_setting(a.home, "sound", yes_no(a.cues)) }
+        3 => { let _ = Native.login(if Native.login(0) == 1 { 2 } else { 1 }) }
+        4 => { a.paused = !a.paused; let _ = pen_abort(mut a); Native.pause(flag(a.paused)) }
+        5 => a.done = true
+        _ => {}
+    }
+    show_ticks(a)
 }
+
+/// The menu's items in their order, from the lowest bit.
+fn show_ticks(a: App) needs { Native } { Native.tray_ticks(flag(a.checks) | flag(a.cues) << 1 | Native.login(0) << 2 | flag(a.paused) << 3) }
 
 fn take_event(mut a: App, e: Event) needs { World } {
     let at = P { x: e.x.to_f64(), y: e.y.to_f64() }
