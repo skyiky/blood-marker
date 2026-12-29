@@ -133,9 +133,9 @@ uint32_t pen_begin(const uint8_t *name, size_t n) {
     g_wake = CreateEventW(NULL, FALSE, FALSE, NULL);
     HINSTANCE me = GetModuleHandleW(NULL);
     HCURSOR arrow = LoadCursorW(NULL, IDC_ARROW);
-    RegisterClassExW(&(WNDCLASSEXW){.cbSize = sizeof(WNDCLASSEXW), .lpfnWndProc = card_proc, .hInstance = me, .hCursor = arrow, .lpszClassName = L"BloodPen"});
-    RegisterClassExW(&(WNDCLASSEXW){.cbSize = sizeof(WNDCLASSEXW), .lpfnWndProc = main_proc, .hInstance = me, .lpszClassName = L"BloodPenMain"});
-    g_main = CreateWindowExW(WS_EX_TOOLWINDOW, L"BloodPenMain", L"Blood Pen", WS_POPUP, 0, 0, 0, 0, NULL, NULL, me, NULL);
+    RegisterClassExW(&(WNDCLASSEXW){.cbSize = sizeof(WNDCLASSEXW), .lpfnWndProc = card_proc, .hInstance = me, .hCursor = arrow, .lpszClassName = L"BloodMarker"});
+    RegisterClassExW(&(WNDCLASSEXW){.cbSize = sizeof(WNDCLASSEXW), .lpfnWndProc = main_proc, .hInstance = me, .lpszClassName = L"BloodMarkerMain"});
+    g_main = CreateWindowExW(WS_EX_TOOLWINDOW, L"BloodMarkerMain", L"Blood Marker", WS_POPUP, 0, 0, 0, 0, NULL, NULL, me, NULL);
     WTSRegisterSessionNotification(g_main, NOTIFY_FOR_THIS_SESSION);
     return 1;
 }
@@ -151,7 +151,7 @@ void pen_crashes(const uint8_t *path, size_t n) {
 // A see-through window above all others. Clicks go through it, unless it's `solid`. Windows keeps it above `below`.
 uint64_t pen_window(uint32_t solid, uint64_t below) {
     DWORD ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | (solid ? 0 : WS_EX_TRANSPARENT);
-    HWND h = CreateWindowExW(ex, L"BloodPen", L"Blood Pen", WS_POPUP, 0, 0, 1, 1, (HWND)below, NULL, GetModuleHandleW(NULL), NULL);
+    HWND h = CreateWindowExW(ex, L"BloodMarker", L"Blood Marker", WS_POPUP, 0, 0, 1, 1, (HWND)below, NULL, GetModuleHandleW(NULL), NULL);
     if (h) SetWindowLongPtrW(h, GWLP_USERDATA, (LONG_PTR)calloc(1, sizeof(Canvas)));
     return (uint64_t)h;
 }
@@ -303,7 +303,7 @@ uint64_t pen_paste(uint8_t *out, size_t cap) {
 
 // mode 0 asks, 1 turns on, 2 turns off. Returns whether the pen starts with Windows.
 uint32_t pen_login(uint32_t mode) {
-    static const wchar_t kRun[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", kName[] = L"BloodPen";
+    static const wchar_t kRun[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", kName[] = L"BloodMarker";
     if (mode == 1) {
         wchar_t cmd[TEXT_CAP + 2] = L"\"";
         DWORD n = GetModuleFileNameW(NULL, cmd + 1, TEXT_CAP);
@@ -340,9 +340,9 @@ static LRESULT CALLBACK tray_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
 static DWORD WINAPI tray_thread(void *arg) {
     (void)arg;
     HINSTANCE me = GetModuleHandleW(NULL);
-    RegisterClassExW(&(WNDCLASSEXW){.cbSize = sizeof(WNDCLASSEXW), .lpfnWndProc = tray_proc, .hInstance = me, .lpszClassName = L"BloodPenTray"});
+    RegisterClassExW(&(WNDCLASSEXW){.cbSize = sizeof(WNDCLASSEXW), .lpfnWndProc = tray_proc, .hInstance = me, .lpszClassName = L"BloodMarkerTray"});
     g_taskbar = RegisterWindowMessageW(L"TaskbarCreated");
-    g_icon.hWnd = CreateWindowExW(WS_EX_TOOLWINDOW, L"BloodPenTray", L"Blood Pen", WS_POPUP, 0, 0, 0, 0, NULL, NULL, me, NULL);
+    g_icon.hWnd = CreateWindowExW(WS_EX_TOOLWINDOW, L"BloodMarkerTray", L"Blood Marker", WS_POPUP, 0, 0, 0, 0, NULL, NULL, me, NULL);
     Shell_NotifyIconW(NIM_ADD, &g_icon);
     MSG m;
     while (GetMessageW(&m, NULL, 0, 0) > 0) { TranslateMessage(&m); DispatchMessageW(&m); }
@@ -352,11 +352,11 @@ static DWORD WINAPI tray_thread(void *arg) {
 void pen_tray(const uint32_t *px, size_t n, uint32_t size, const uint8_t *note, size_t note_n) {
     if (n < (size_t)size * size) return;
     HBITMAP color = CreateBitmap((int)size, (int)size, 1, 32, px), mask = CreateBitmap((int)size, (int)size, 1, 1, NULL);
-    g_icon = (NOTIFYICONDATAW){.cbSize = sizeof g_icon, .uID = 1, .uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP, .uCallbackMessage = WM_ICON, .szTip = L"Blood Pen"};
+    g_icon = (NOTIFYICONDATAW){.cbSize = sizeof g_icon, .uID = 1, .uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP, .uCallbackMessage = WM_ICON, .szTip = L"Blood Marker"};
     g_icon.hIcon = CreateIconIndirect(&(ICONINFO){.fIcon = TRUE, .hbmColor = color, .hbmMask = mask});
     DeleteObject(color);
     DeleteObject(mask);
-    if (note_n) { g_icon.uFlags |= NIF_INFO; g_icon.dwInfoFlags = NIIF_WARNING; wcscpy_s(g_icon.szInfoTitle, 64, L"Blood Pen"); widen(note, note_n, g_icon.szInfo, 256); }
+    if (note_n) { g_icon.uFlags |= NIF_INFO; g_icon.dwInfoFlags = NIIF_WARNING; wcscpy_s(g_icon.szInfoTitle, 64, L"Blood Marker"); widen(note, note_n, g_icon.szInfo, 256); }
     start_thread(tray_thread, NULL);
 }
 

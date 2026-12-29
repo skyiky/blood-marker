@@ -175,7 +175,7 @@ fn example_picture() -> Canvas needs { Native, Try, std.tasks.Tasks } {
 
 /// Whether the microphone and Hex work: records for four seconds, and says how loud it got and what Hex understood.
 fn microphone(dir: str, data: str) -> str needs { World, std.sys.Stdio } {
-    let _ = Native.begin(std.bytes.of_str("BloodPenTry"))
+    let _ = Native.begin(std.bytes.of_str("BloodMarkerTry"))
     let a = new_app("$dir\\data", dir, data)
     if !a.hex_there { return "Hex isn't there." }
     while !a.calls.is_empty() { Native.wait(20); take_answers(mut a, Native.now()) }

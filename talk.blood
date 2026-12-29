@@ -1,7 +1,7 @@
 /// Talks to OpenCode through its own command, which finds, starts and signs in to it. So this never sees the password.
 namespace pen
 
-const LESSON: str = "A message with a line that starts with \"Blood pen:\" comes from a pen that draws on the user's screen. They marked something and said a remark about it. The first picture shows the mark in crimson. If there's a second one, it shows the whole window.\nThey read your answer on a small card next to the mark, not here. So when you answer such a message, or a short reply that follows one, use one or two short, plain sentences, at most 40 words, without headings, tables or code blocks. Do the work itself as usual.\nIf there's something sensible to do next, end with one last line like this, with one to four replies of at most four words each to pick from:\nReplies: Fix it | Show me the code | Leave it\nLeave that line out if there's nothing to choose."
+const LESSON: str = "A message with a line that starts with \"Blood marker:\" comes from a pen that draws on the user's screen. They marked something and said a remark about it. The first picture shows the mark in crimson. If there's a second one, it shows the whole window.\nThey read your answer on a small card next to the mark, not here. So when you answer such a message, or a short reply that follows one, use one or two short, plain sentences, at most 40 words, without headings, tables or code blocks. Do the work itself as usual.\nIf there's something sensible to do next, end with one last line like this, with one to four replies of at most four words each to pick from:\nReplies: Fix it | Show me the code | Leave it\nLeave that line out if there's nothing to choose."
 
 /// A conversation. Without an ID it's none.
 struct Talk { id: str = "", title: str = "", folder: str = "", busy: f64 = 0.0 }
@@ -59,7 +59,7 @@ struct Call {
 fn list_args() -> str { "session.list\n--param\nlimit=40\n--param\nparentID=null\n--param\narchived=false" }
 fn find_args(id: str) -> str { "session.get\n--param\nsessionID=$id" }
 fn create_args(folder: str) -> str { "session.create\n--data\n${std.json.encode(NewSession { location: Place { directory: folder.clone() } })}" }
-fn teach_args(id: str) -> str { "put\n/api/experimental/session/$id/instructions/entries/blood-pen\n--data\n${std.json.encode(Value { value: LESSON.clone() })}" }
+fn teach_args(id: str) -> str { "put\n/api/experimental/session/$id/instructions/entries/blood-marker\n--data\n${std.json.encode(Value { value: LESSON.clone() })}" }
 fn unsend_args(to: str, id: str) -> str { "delete\n/api/session/$to/inbox/$id" }
 fn halt_args(to: str) -> str { "session.interrupt\n--param\nsessionID=$to" }
 fn writer_args(to: str, id: str) -> str { "session.message.get\n--param\nsessionID=$to\n--param\nmessageID=$id" }

@@ -57,7 +57,7 @@ fn new_app(home: str, user: str, data: str) -> App needs { World } {
 }
 
 fn run_pen(home: str, user: str, data: str) needs { World } {
-    if Native.begin(std.bytes.of_str("BloodPen")) == 0 { return }
+    if Native.begin(std.bytes.of_str("BloodMarker")) == 0 { return }
     let a = new_app(home, user, data)
     Native.crashes(std.bytes.of_str("$home\\log.txt"))
     let name = chosen_button(home)
@@ -74,7 +74,7 @@ fn run_pen(home: str, user: str, data: str) needs { World } {
 
 pub fn main() -> u8 needs { std.sys.Env } {
     let user = std.sys.Env.var("USERPROFILE") ?? "C:\\"
-    let home = "${std.sys.Env.var("LOCALAPPDATA") ?? user}\\BloodPen"
+    let home = "${std.sys.Env.var("LOCALAPPDATA") ?? user}\\BloodMarker"
     let data = std.sys.Env.var("APPDATA") ?? user
     provide { Native, std.sys.SystemFs, std.sys.Random.Live, std.tasks.PoolTasks } { run_pen(home, user, data) }
     0

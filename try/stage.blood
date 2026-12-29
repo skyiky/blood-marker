@@ -178,12 +178,12 @@ fn slowest(s: Stage) -> str { "slowest frame while drawing ${fixed(s.a.worst * 1
 // ---------------------------------------------------------------- the tests
 
 fn play(what: str, dir: str, data: str) -> u8 needs { Lab } {
-    if Native.begin(std.bytes.of_str("BloodPenTry")) == 0 { std.sys.Stdio.eprintln("Another try-out is running."); return 1 }
+    if Native.begin(std.bytes.of_str("BloodMarkerTry")) == 0 { std.sys.Stdio.eprintln("Another try-out is running."); return 1 }
     let s = Stage { a: new_app("$dir\\data", dir, data), dir: dir.clone() }
     s.a.forgets = true
     s.a.server = SERVER
     s.a.memory = []
-    std.sys.Fs.write_atomic("$dir\\opencode.json", std.bytes.of_str("{\"permissions\":[{\"action\":\"blood-pen-*\",\"resource\":\"*\",\"effect\":\"ask\"}]}")) catch { std.sys.IoError { .. } => {} }
+    std.sys.Fs.write_atomic("$dir\\opencode.json", std.bytes.of_str("{\"permissions\":[{\"action\":\"blood-marker-*\",\"resource\":\"*\",\"effect\":\"ask\"}]}")) catch { std.sys.IoError { .. } => {} }
     serve(mut s)
     let to = new_talk(mut s)
     check(mut s, !to.is_empty(), "its own OpenCode runs")
@@ -400,25 +400,25 @@ fn needs_test(mut s: Stage) needs { Lab } {
     let to = s.a.only_talk.clone()
     draw_mark(mut s, "loud", s.ring(), 0.8, 3.6, "")
     answered(mut s, "a remark")
-    let _ = permission(mut s, "blood-pen-first")
-    let _ = permission(mut s, "blood-pen-second")
+    let _ = permission(mut s, "blood-marker-first")
+    let _ = permission(mut s, "blood-marker-second")
     let ok = until(mut s, 4.0, { s => offers(s, "Allow once") })
     check(mut s, ok, "asks for permission: ${std.text.join(choices(s), " | ")}")
     pass(mut s, 0.7)
     look(mut s, "n1-permission")
-    check(mut s, reads(s).contains("blood-pen-first"), "the first one first: ${reads(s)}")
+    check(mut s, reads(s).contains("blood-marker-first"), "the first one first: ${reads(s)}")
     click(mut s, .Reply(0), 0.0)
-    let ok = until(mut s, 6.0, { s => reads(s).contains("blood-pen-second") })
+    let ok = until(mut s, 6.0, { s => reads(s).contains("blood-marker-second") })
     check(mut s, ok, "then the second: ${reads(s)}")
     let left = open_now(mut s)
-    check(mut s, left == "blood-pen-second", "only the first got an answer, still open: $left")
+    check(mut s, left == "blood-marker-second", "only the first got an answer, still open: $left")
     click(mut s, .Reply(2), 0.0)
     pass(mut s, 1.5)
     let left = open_now(mut s)
     check(mut s, left.is_empty(), "none are open: $left")
     check(mut s, state(s) == "over" && !reads(s).contains("Allow"), "and the answer is back: ${reads(s)}")
 
-    let third = permission(mut s, "blood-pen-third")
+    let third = permission(mut s, "blood-marker-third")
     let _ = until(mut s, 4.0, { s => offers(s, "Allow once") })
     // In the same moment it's answered in OpenCode.
     click(mut s, .Reply(1), 0.0)

@@ -435,7 +435,7 @@ fn step_post(mut a: App, i: u64) needs { World } {
     a.marks[i].last.alone = alone
     a.marks[i].step = .Rest
     let given = a.marks[i].given
-    let text = if given { a.marks[i].last.text.clone() } else { "${a.marks[i].last.text}\n\nBlood pen: marked in \"${a.marks[i].title}\"" }
+    let text = if given { a.marks[i].last.text.clone() } else { "${a.marks[i].last.text}\n\nBlood marker: marked in \"${a.marks[i].title}\"" }
     let args = send_args(a.marks[i].last, text, if given { [] } else { a.marks[i].files.clone() })
     let message = a.marks[i].last.id.clone()
     ask(mut a, .Send, args, id, message, to)

@@ -1,10 +1,10 @@
-# Blood Pen
+# Blood Marker
 
-A pen for the whole Windows screen that talks to [OpenCode](https://opencode.ai), written in [Blood](https://github.com/anomalyco/blood). Hold a mouse button, mark anything in any app, say a remark and let go. A picture of the mark and your words go to OpenCode, and the answer appears on a card next to the mark.
+A marker pen for the whole Windows screen that talks to [OpenCode](https://opencode.ai), written in [Blood](https://github.com/anomalyco/blood). Hold a mouse button, mark anything in any app, say a remark and let go. A picture of the mark and your words go to OpenCode, and the answer appears on a card next to the mark.
 
-<img src="docs/blood-pen.png" width="586" alt="A table of services. The slowest time is circled in crimson, and a dark card next to it explains why it's slow, with three replies to pick from.">
+<img src="docs/blood-marker.png" width="586" alt="A table of services. The slowest time is circled in crimson, and a dark card next to it explains why it's slow, with three replies to pick from.">
 
-There's no download, so you [build it yourself](#build-and-run). It's a personal project, only tried on Windows 11.
+There's no download, so you [build it yourself](#build-and-run). It's a personal project, only tried on Windows 11, and not made by or connected to the makers of OpenCode, Blood or Hex.
 
 | Do this | To |
 | --- | --- |
@@ -35,8 +35,10 @@ If you picked different conversations for the pages in step 2 or 3, those say no
 ## Build and run
 
 ```powershell
+git clone https://github.com/skyiky/blood-marker
+cd blood-marker
 .\build.ps1
-.\blood-pen.exe
+.\blood-marker.exe
 ```
 
 This needs an x86-64 PC (not ARM) with:
@@ -51,7 +53,7 @@ A drop of blood appears among the tray icons. Right-click it to pause the pen, s
 
 ### The pen button
 
-It's the `button` line in `%LOCALAPPDATA%\BloodPen\settings.txt`, read when the pen starts:
+It's the `button` line in `%LOCALAPPDATA%\BloodMarker\settings.txt`, read when the pen starts:
 
 - `forward` or `back`: a quick click still does what it always did, and only holding it draws.
 - The name of a key, such as `F13` or `Pause`: the key does nothing else while the pen runs, and both side buttons are left alone.
@@ -80,8 +82,9 @@ flowchart LR
 
 ## Privacy
 
-- **What's sent:** your words, the window's title, and the part of the screen where the marked window is. If another window covers some of it, that shows too. The rest of the screen is thrown away as soon as you let go.
-- **What's kept while a card is open:** its pictures, in `%LOCALAPPDATA%\BloodPen\marks`. They're deleted when it closes. Recordings are deleted as soon as they're text.
+- **What's sent:** your words, the window's title, and the part of the screen where the marked window is. If another window covers some of it, that shows too. The rest of the screen is thrown away as soon as you let go. OpenCode passes all this on to the AI model that conversation uses, so don't mark anything that model's provider shouldn't see.
+- **What isn't sent:** your voice. Hex turns it into text on your PC.
+- **What's kept while a card is open:** its pictures, in `%LOCALAPPDATA%\BloodMarker\marks`. They're deleted when it closes. Recordings are deleted as soon as they're text.
 - **What stays:** OpenCode keeps the pictures it was sent as part of the conversation. The titles of windows you picked a conversation for are in `windows.json` in the same folder. To forget them, quit the pen and delete that file. Errors go to `log.txt`.
 
 ## Files
@@ -107,7 +110,8 @@ The pen is one loop: it takes what happened, moves each mark along, and draws th
 .\try.ps1 marks
 ```
 
-Pictures of each step are saved to `blood-pen-try` in the temp folder, or to a folder you add at the end.
+Pictures of each step are saved to `blood-marker-try` in the temp folder, or to a folder you add at the end.
+
 | Name | What it does |
 | --- | --- |
 | `marks` | Marks with a remark, picks a reply, makes two marks in a row, and one without a word |
@@ -119,3 +123,7 @@ Pictures of each step are saved to `blood-pen-try` in the temp folder, or to a f
 | `ink`, `card`, `picture` | Draws test marks, cards, or the picture above |
 | `speed` | Measures how long drawing takes |
 | `microphone` | Records you for four seconds, and says how loud that was and what Hex understood |
+
+## License
+
+[MIT](LICENSE)

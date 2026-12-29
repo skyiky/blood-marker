@@ -69,7 +69,7 @@ static HANDLE open_pipe(Pipe *p) {
     static volatile LONG count;
     wchar_t name[64];
     SECURITY_ATTRIBUTES share = {.nLength = sizeof share, .bInheritHandle = TRUE};
-    wsprintfW(name, L"\\\\.\\pipe\\blood-pen-%u-%u", GetCurrentProcessId(), InterlockedIncrement(&count));
+    wsprintfW(name, L"\\\\.\\pipe\\blood-marker-%u-%u", GetCurrentProcessId(), InterlockedIncrement(&count));
     p->pipe = CreateNamedPipeW(name, PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_TYPE_BYTE | PIPE_REJECT_REMOTE_CLIENTS, 1, 1 << 16, 1 << 16, 0, NULL);
     p->wait.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
     return CreateFileW(name, GENERIC_WRITE, 0, &share, OPEN_EXISTING, 0, NULL);

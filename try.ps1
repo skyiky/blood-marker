@@ -1,5 +1,5 @@
 # Tries the pen on a page of its own: .\try.ps1 marks. The README lists what else there is.
-param([string]$what = '', [string]$dir = "$env:TEMP\blood-pen-try")
+param([string]$what = '', [string]$dir = "$env:TEMP\blood-marker-try")
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force "$dir\data\marks" | Out-Null
 $dir = (Resolve-Path $dir).Path
@@ -31,7 +31,7 @@ if (-not $env:OPENCODE_PASSWORD) { $env:OPENCODE_PASSWORD = [guid]::NewGuid().To
 & "$PSScriptRoot\try.exe" $what $dir
 $code = $LASTEXITCODE
 Add-Type -AssemblyName System.Drawing
-foreach ($name in 'ink', 'card', 'blood-pen') {
+foreach ($name in 'ink', 'card', 'blood-marker') {
     if (-not (Test-Path "$dir\$name.bmp")) { continue }
     $from = [Drawing.Bitmap]::new("$dir\$name.bmp")
     $to = $from.Clone([Drawing.Rectangle]::new(0, 0, $from.Width, $from.Height), [Drawing.Imaging.PixelFormat]::Format24bppRgb)

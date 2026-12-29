@@ -56,8 +56,8 @@ static DWORD WINAPI page_thread(void *ready) {
     int w = px(g_small ? 660 : 1080), h = px(g_small ? 380 : 560);
     // The small one is out of the way.
     int x = g_small ? work.right - w - px(20) : (work.left + work.right - w) / 2, y = g_small ? work.bottom - h - px(20) : (work.top + work.bottom - h) / 2;
-    RegisterClassExW(&(WNDCLASSEXW){.cbSize = sizeof(WNDCLASSEXW), .lpfnWndProc = page_proc, .hInstance = me, .hCursor = LoadCursorW(NULL, IDC_ARROW), .lpszClassName = L"BloodPenPage"});
-    g_page = CreateWindowExW(WS_EX_TOPMOST, L"BloodPenPage", L"Services", WS_POPUP, x, y, w, h, NULL, NULL, me, NULL);
+    RegisterClassExW(&(WNDCLASSEXW){.cbSize = sizeof(WNDCLASSEXW), .lpfnWndProc = page_proc, .hInstance = me, .hCursor = LoadCursorW(NULL, IDC_ARROW), .lpszClassName = L"BloodMarkerPage"});
+    g_page = CreateWindowExW(WS_EX_TOPMOST, L"BloodMarkerPage", L"Services", WS_POPUP, x, y, w, h, NULL, NULL, me, NULL);
     ShowWindow(g_page, SW_SHOWNOACTIVATE);
     UpdateWindow(g_page);
     SetEvent(ready);
