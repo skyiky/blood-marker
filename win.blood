@@ -43,6 +43,7 @@ extern service Native {
     fn unseen(hwnd: u64) = "pen_unseen"
     fn shot(id: u64, hide: [u64], show: u64) = "pen_shot"
     fn shot_save(id: u64, task: u32, part: Area, ink: [u32], ink_at: Area, most: u32, path: [u8]) = "pen_shot_save"
+    fn shot_keep(id: u64, part: Area) = "pen_shot_keep"
     fn shot_drop(id: u64) = "pen_shot_drop"
     fn shot_only(a: Area) = "pen_shot_only"
 

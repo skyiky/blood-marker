@@ -229,6 +229,17 @@ fn serve(mut s: Stage) needs { Lab } {
 
 fn new_talk(mut s: Stage) -> str needs { World } { let folder = s.dir.clone(); talk_in(api(mut s, create_args(folder))).id.clone() }
 
+/// Copies what's marked with the button on the card. Here that goes to a file instead of the clipboard.
+fn copies(mut s: Stage, what: str) needs { Lab } {
+    let path = "${s.a.home}\\copied.jpg"
+    delete_file(path)
+    click(mut s, .Copy, 0.0)
+    let _ = until(mut s, 2.0, { s => s.a.saves.is_empty() })
+    pass(mut s, 0.1)
+    let (i, size) = (last(s), size_of(path))
+    check(mut s, i < s.a.marks.len() && s.a.marks[i].card.ticked && s.a.marks[i].card.copied && size > 0, "$what copies what's marked: $size bytes")
+}
+
 /// Marks with a remark, a picked reply, two in a row, and one without a word.
 fn marks_test(mut s: Stage) needs { Lab } {
     draw_mark(mut s, "loud", s.ring(), 0.8, 3.6, "1-drawing")
@@ -253,6 +264,8 @@ fn marks_test(mut s: Stage) needs { Lab } {
     let shown = sent.split("\"uri\":\"FILE:///").len() - 1
     check(mut s, shown > 0 && !sent.contains("\"uri\":\"file:"), "OpenCode shows its pictures: $shown")
     check(mut s, sent.contains("Blood%20marker%20") && !sent.contains("Blood marker:"), "and only what was said")
+    copies(mut s, "the button on an answer")
+    look(mut s, "4-copied")
     if !choices(s).is_empty() {
         click(mut s, .Reply(0), 0.0)
         pass(mut s, 0.06)
@@ -299,6 +312,7 @@ fn voice_test(mut s: Stage) needs { Lab } {
     check(mut s, drawing == 1 && s.a.marks.is_empty(), "Esc while drawing leaves nothing")
     silent(mut s)
     look(mut s, "v1-silent")
+    copies(mut s, "the button after a silent mark")
     click(mut s, .Title, 0.0)
     pass(mut s, 0.7)
     check(mut s, offers_new(s), "offers ${std.text.join(choices(s), " | ")}")

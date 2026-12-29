@@ -10,6 +10,7 @@ There's no download, so you [build it yourself](#build-and-run). It's a personal
 | --- | --- |
 | Hold the pen button, draw, talk while you still hold it, then let go | Ask or tell OpenCode something about what you marked |
 | Mark without saying anything | Copy it as a plain picture. On the card you can still pick a conversation and ask about it. |
+| Click the two sheets on the card | Copy what you marked as a plain picture, also after you've asked about it. What a ring goes round is copied without the ring. |
 | Click a reply, or point at the card and press its number | Answer |
 | Click the microphone on the card, talk, and click it again | Ask or reply by voice. You can also hold it, or hold the pen button on the card, and let go when you're done. |
 | Type in the card's field | Ask or reply in writing |
@@ -85,10 +86,10 @@ flowchart LR
 
 ## Privacy
 
-- **What's sent:** your words, the window's title, and the part of the screen where the marked window is. If another window covers some of it, that shows too. The rest of the screen is thrown away as soon as you let go. OpenCode passes all this on to the AI model that conversation uses, so don't mark anything that model's provider shouldn't see.
+- **What's sent:** your words, the window's title, and the part of the screen where the marked window is. If another window covers some of it, that shows too. The rest of the screen is thrown away right after you let go. OpenCode passes all this on to the AI model that conversation uses, so don't mark anything that model's provider shouldn't see.
 - **What isn't sent:** your voice. Hex turns it into text on your PC.
 - **Keys:** if Caps Lock is a pen button, Windows tells the pen about every key you press. It ignores and never keeps any but Caps Lock.
-- **What's kept while a card is open:** its pictures, in `%LOCALAPPDATA%\BloodMarker\marks`. They're deleted when it closes. Recordings are deleted as soon as they're text.
+- **What's kept while a card is open:** its pictures, in `%LOCALAPPDATA%\BloodMarker\marks`. They're deleted when it closes. What the copy button copies is only kept in memory until then. Recordings are deleted as soon as they're text.
 - **What stays:** OpenCode keeps the pictures it was sent as part of the conversation. The titles of windows you picked a conversation for are in `windows.json` in the same folder. To forget them, quit the pen and delete that file. Errors go to `log.txt`.
 
 ## Files

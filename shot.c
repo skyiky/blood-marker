@@ -27,6 +27,7 @@ typedef struct Shot {
     uint32_t hide_n;
     HANDLE more;
     Task *tasks;
+    Area keep; // the only part that's still needed, if it's set
     bool dropped;
 } Shot;
 
@@ -176,6 +177,17 @@ static bool take(Shot *s) {
 
 static bool inside(Area a, Area b) { return a.w > 0 && a.h > 0 && a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h; }
 
+// Forgets all but a part of it, because a whole screen takes a lot of memory.
+static void crop(Shot *s, Area to) {
+    if (!s->px || !inside(to, s->at)) return;
+    uint32_t *px = malloc((size_t)to.w * to.h * 4);
+    if (!px) return;
+    for (int y = 0; y < to.h; y++) memcpy(px + (size_t)y * to.w, s->px + (size_t)(to.y - s->at.y + y) * s->at.w + (to.x - s->at.x), (size_t)to.w * 4);
+    free(s->px);
+    s->px = px;
+    s->at = to;
+}
+
 static DWORD WINAPI shot_thread(void *arg) {
     Shot *s = arg;
     IWICImagingFactory *f = NULL;
@@ -189,9 +201,12 @@ static DWORD WINAPI shot_thread(void *arg) {
         Task *t = s->tasks;
         if (t) s->tasks = t->next;
         bool end = !t && s->dropped;
+        Area keep = t ? (Area){0} : s->keep;
+        if (!t) s->keep = (Area){0};
         if (end) for (Shot **p = &g_shots; *p; p = &(*p)->next) if (*p == s) { *p = s->next; break; }
         ReleaseSRWLockExclusive(&g_lock);
         if (end) break;
+        if (keep.w > 0) crop(s, keep);
         if (!t) { WaitForSingleObject(s->more, INFINITE); continue; }
         Picture p = {0};
         if (ok && f && inside(t->part, s->at)) p = shrink(cut_out(s, t), t->most);
@@ -248,6 +263,14 @@ void pen_shot_save(uint64_t id, uint32_t task, const Area *part, const uint32_t 
     }
     ReleaseSRWLockExclusive(&g_lock);
     if (!s) { free(t); tell(EV_SAVED, task, NULL, 0, 0); }
+}
+
+// Keeps only this part of a picture, once what's asked of it is done.
+void pen_shot_keep(uint64_t id, const Area *part) {
+    AcquireSRWLockExclusive(&g_lock);
+    Shot *s = find(id);
+    if (s) { s->keep = *part; SetEvent(s->more); }
+    ReleaseSRWLockExclusive(&g_lock);
 }
 
 // Forgets a picture, once what's asked of it is done.

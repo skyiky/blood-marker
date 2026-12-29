@@ -31,6 +31,8 @@ struct Mark {
     by: By = By {}
     /// It's only a point, which doesn't count unless you said something.
     point: bool = false
+    /// It goes round something.
+    ring: bool = false
     files: Vec<str> = []
     said: Option<str> = .None
     why: str = ""
@@ -154,6 +156,7 @@ fn release_mark(mut a: App, id: u64) needs { World } {
     a.marks[i].title = title_of(window)
     a.marks[i].program = program_of(window)
     a.marks[i].point = point
+    a.marks[i].ring = a.marks[i].ink.stroke.closed
     a.marks[i].area = area
     a.marks[i].line = move line
     a.marks[i].phase = .Hearing
@@ -203,7 +206,9 @@ fn save_part(mut a: App, mark: u64, part: Area, ink: Canvas, area: Area, most: u
     let at = area.grown((ink.w - area.w) / 2)
     a.saves.push(Save { task, mark, path: path.clone() })
     if !path.is_empty() && spot(a, mark) is .Some(i) { a.marks[i].files.push(path.clone()) }
-    Native.shot_save(mark, task.to_u32(), part, ink.px, if ink.w == 0 { Area {} } else { at }, most, std.bytes.of_str(path))
+    // The try-out leaves the clipboard alone.
+    let to = if path.is_empty() && !a.only.empty() { "${a.home}\\copied.jpg" } else { path.clone() }
+    Native.shot_save(mark, task.to_u32(), part, ink.px, if ink.w == 0 { Area {} } else { at }, most, std.bytes.of_str(to))
 }
 
 /// A picture was saved or copied.
@@ -215,30 +220,36 @@ fn saved(mut a: App, task: u64, ok: bool) needs { World } {
     if s.path.is_empty() { copied(mut a, s.mark, if ok { "" } else { "not copied, another app is using the clipboard" }) }
 }
 
-/// Nothing was said, so it's a plain snip: what a ring goes round, without the ring. For other marks, the mark and
-/// what's around it.
-fn copy_snip(mut a: App, i: u64) needs { World } {
+/// What a copy shows: what a ring goes round, without the ring. For other marks, the mark and what's around it.
+fn snip_of(a: App, m: Mark) -> Area needs { Native } {
     let all = visible(a)
-    let (id, k, area, ring) = (a.marks[i].id, a.marks[i].scale, a.marks[i].area, a.marks[i].ink.stroke.closed)
-    a.marks[i].phase = .Copying
-    // The try-out leaves the clipboard alone.
-    if !a.only.empty() { copied(mut a, id, ""); return }
-    if ring { save_part(mut a, id, area.grown((-3.0 * k).to_i32()).cut(all), Canvas {}, area, 0x7fffffff, ""); return }
-    let ink = ink_of(a.marks[i])
-    save_part(mut a, id, area.grown((40.0 * k).to_i32()).cut(a.marks[i].home.join(area)).cut(all), ink, area, 0x7fffffff, "")
+    if m.ring { m.area.grown((-3.0 * m.scale).to_i32()).cut(all) } else { m.area.grown((40.0 * m.scale).to_i32()).cut(m.home.join(m.area)).cut(all) }
 }
 
-/// The card offers to ask about it after all.
+/// Copies what's marked, as it looked before the mark.
+fn copy_marked(mut a: App, i: u64) needs { World } {
+    let (id, area, part) = (a.marks[i].id, a.marks[i].area, snip_of(a, a.marks[i]))
+    let ink = if a.marks[i].ring { Canvas {} } else { ink_of(a.marks[i]) }
+    save_part(mut a, id, part, ink, area, 0x7fffffff, "")
+}
+
+/// It's on the clipboard, or not. If nothing was said, that's all, but the card offers to ask about it after all.
 fn copied(mut a: App, id: u64, why: str) needs { Native } {
     let .Some(i) = spot(a, id) else { return }
+    a.marks[i].card.copied_at = Native.now()
+    a.marks[i].card.copied = why.is_empty()
+    if a.marks[i].phase != Phase.Copying { return }
     let note = if why.is_empty() { a.marks[i].why.clone() } else { why.clone() }
-    Native.shot_drop(id)
+    keep_snip(a, i)
     a.marks[i].phase = .Ready
     a.marks[i].naming = true
     a.marks[i].close_at = Native.now() + 4.5
     refresh(mut a.marks[i], Native.now())
     if !note.is_empty() { listen_on(mut a.marks[i].card, false, note) }
 }
+
+/// The rest of the screen isn't needed anymore, but this can still be copied.
+fn keep_snip(a: App, i: u64) needs { Native } { Native.shot_keep(a.marks[i].id, snip_of(a, a.marks[i])) }
 
 /// The pen button is held on a card, so it's a reply.
 fn hold_card(mut a: App, id: u64) needs { World } {
@@ -291,6 +302,7 @@ fn act_on(mut a: App, id: u64, act: Act) needs { World } {
         .Picked(n) => picked(mut a, id, n)
         .Typed(t) => typed(mut a, id, t)
         .Title => offer(mut a, id)
+        .Copy => if spot(a, id) is .Some(i) { copy_marked(mut a, i) }
         .Close => close_mark(mut a, id)
         .Back => take_back(mut a, id)
         .Mic | .MicUp => if a.replying == id { heard_reply(mut a, id) } else { talk_on(mut a, id, "listening, click again to send") }
@@ -720,7 +732,7 @@ fn step_mark(mut a: App, id: u64, now: f64) needs { World } {
         if said.is_empty() && a.marks[i].point { close_mark(mut a, id); return }
         if a.marks[i].point { open_card(mut a, i) }
         a.marks[i].phase = .Ready
-        if said.is_empty() { copy_snip(mut a, i) } else { say(mut a, i, said); Native.shot_drop(id) }
+        if said.is_empty() { a.marks[i].phase = .Copying; copy_marked(mut a, i) } else { keep_snip(a, i); say(mut a, i, said) }
     }
     let .Some(i) = spot(a, id) else { return }
     if a.marks[i].naming {

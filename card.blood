@@ -34,10 +34,10 @@ const DIM: u32 = 0x85858a
 }
 
 /// What can be pointed at.
-@derive(Copy, Eq) enum Hot { None, Title, Close, Mic, Field, Reply(u64) }
+@derive(Copy, Eq) enum Hot { None, Title, Copy, Close, Mic, Field, Reply(u64) }
 
 /// What was done on a card.
-enum Act { None, Picked(u64), Typed(str), Title, Close, Back, Mic, MicUp }
+enum Act { None, Picked(u64), Typed(str), Title, Copy, Close, Back, Mic, MicUp }
 
 struct Card {
     /// The mark it belongs to, its own window, and the one for its shadow, because clicks have to go through that.
@@ -76,6 +76,10 @@ struct Card {
     told: bool = false
     /// When the button went down on the microphone, if that began it.
     mic_at: f64 = 0.0
+    /// When what's marked was copied, whether that worked, and whether the button still shows it.
+    copied_at: f64 = -100.0
+    copied: bool = true
+    ticked: bool = false
     scroll: f64 = 0.0
     most_scroll: f64 = 0.0
     born: f64 = 0.0
@@ -184,7 +188,7 @@ fn card_event(mut c: Card, e: Event) -> Act needs { Native } {
             if c.field.pressed { c.field.pressed = false; return .None }
             // Click to talk and click again to send, or hold it while you talk.
             if c.mic_at > 0.0 { let long = e.time - c.mic_at > 0.4; c.mic_at = 0.0; if long && c.held { return .MicUp }; return .None }
-            match hot_at(c, e.x, e.y) { .Title => return .Title, .Close => return .Close, .Reply(i) => press_reply(mut c, i, e.time), _ => {} }
+            match hot_at(c, e.x, e.y) { .Title => return .Title, .Copy => return .Copy, .Close => return .Close, .Reply(i) => press_reply(mut c, i, e.time), _ => {} }
         }
         EV_WHEEL => { c.scroll = std.f64.clamp(c.scroll - 0.4 * e.y.to_f64(), 0.0, c.most_scroll); c.stale = true }
         EV_BLUR => { if c.field.on { c.field.on = false; let _ = Native.focus(c.hwnd, 0); c.stale = true } }
@@ -241,13 +245,14 @@ fn draw_card(mut c: Card, mut widths: Widths) needs { Native } {
     let long = 300.0 * k
     c.stale = false
 
-    // The conversation, with an arrow because it can be changed, and a cross.
-    let title = cut_text(c.title, PLAIN, SMALL * k, 226.0 * k, mut widths)
+    // The conversation, with an arrow because it can be changed, a button that copies, and a cross.
+    let title = cut_text(c.title, PLAIN, SMALL * k, 196.0 * k, mut widths)
     let title_w = width_of(mut widths, title, PLAIN, SMALL * k)
     words.push(Word { text: title, x: 33.0 * k, base: base_in(5.0 * k, 30.0 * k, SMALL * k), color: rgb(if c.hot == Hot.Title { WHITE } else { QUIET }), ..small.clone() })
     hits.push((.Title, row_area(15.0 * k, 5.0 * k, 33.0 * k + title_w, 30.0 * k)))
     let cross = width_of(mut widths, "×", PLAIN, 17.0 * k)
     words.push(Word { text: "×", size: 17.0 * k, x: 310.0 * k - cross / 2.0, base: base_in(3.5 * k, 30.0 * k, 17.0 * k), color: rgb(if c.hot == Hot.Close { RED } else { DIM }), ..look.clone() })
+    hits.push((.Copy, row_area(265.0 * k, 5.0 * k, 30.0 * k, 30.0 * k)))
     hits.push((.Close, row_area(295.0 * k, 5.0 * k, 30.0 * k, 30.0 * k)))
 
     let y = 39.0 * k
@@ -298,10 +303,24 @@ fn draw_card(mut c: Card, mut widths: Widths) needs { Native } {
     if c.answerable() { draw_box(mut b, 0.0, std.f64.round(line_y), w, std.f64.max(1.0, std.f64.round(k)), 0.0, 0.0, rgb(0x2c2c31), rgb(0x2c2c31)); draw_field(mut c, mut b, line_y + k, mut words, mut widths) }
     let from = P { x: (41.0 * k) + title_w, y: 19.3 * k }
     draw_shape(mut b, [from, P { x: from.x + 3.5 * k, y: from.y + 3.5 * k }, P { x: from.x + 7.0 * k, y: from.y }], 1.2 * k, rgb(DIM))
+    draw_copy(c, mut b)
     for t in words { draw_text(mut b, t.text, t.style, t.size, t.x, t.base, t.clip, t.color) }
     draw_box(mut b, 0.0, 0.0, w, h, ROUND * k, k, Color { a: 0.44, ..rgb(0xffd6dc) }, Color { a: 0.15, ..rgb(WHITE) })
     c.base = move b
     c.hits = move hits
+}
+
+/// Two sheets of paper, or a tick for a moment once it's copied. They turn red if that didn't work.
+fn draw_copy(c: Card, mut b: Canvas) {
+    let k = c.scale
+    let o = P { x: 280.0 * k, y: 20.0 * k }
+    if c.ticked && c.copied {
+        draw_shape(mut b, [P { x: o.x - 4.8 * k, y: o.y + 0.3 * k }, P { x: o.x - 1.5 * k, y: o.y + 3.6 * k }, P { x: o.x + 5.0 * k, y: o.y - 3.8 * k }], 1.5 * k, rgb(WHITE))
+        return
+    }
+    let color = rgb(if c.ticked { RED } else if c.hot == Hot.Copy { WHITE } else { DIM })
+    draw_box(mut b, o.x - 2.2 * k, o.y - 2.2 * k, 7.8 * k, 7.8 * k, 2.0 * k, 1.2 * k, color, color)
+    draw_shape(mut b, [P { x: o.x - 4.0 * k, y: o.y + 1.8 * k }, P { x: o.x - 5.0 * k, y: o.y + 0.8 * k }, P { x: o.x - 5.0 * k, y: o.y - 4.0 * k }, P { x: o.x - 4.0 * k, y: o.y - 5.0 * k }, P { x: o.x + 0.8 * k, y: o.y - 5.0 * k }, P { x: o.x + 1.8 * k, y: o.y - 4.0 * k }], 1.2 * k, color)
 }
 
 /// The text field: what you typed, or else what you can do with it.
@@ -448,6 +467,8 @@ fn close_card(c: Card) needs { Native } { Native.close(c.hwnd); Native.close(c.s
 fn card_frame(mut c: Card, taken: Vec<Area>, mut widths: Widths, loud: f64, now: f64) -> bool needs { Native, std.tasks.Tasks } {
     let caret = c.field.on && std.f64.fract((now - c.field.since) / 1.06) < 0.5
     if caret != c.caret { c.caret = caret; c.stale = true }
+    let ticked = now - c.copied_at < 1.4
+    if ticked != c.ticked { c.ticked = ticked; c.stale = true }
     let (redrawn, w, h) = (c.stale, c.base.w, c.base.h)
     if redrawn { draw_card(mut c, mut widths) }
     let resized = c.base.w != w || c.base.h != h
