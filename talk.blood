@@ -41,7 +41,9 @@ struct Call {
 @derive(std.Json) struct SessionList { data: Vec<SessionInfo> = [] }
 @derive(std.Json) struct NewSession { location: Place }
 @derive(std.Json) struct SentFile { uri: str, name: str }
-@derive(std.Json) struct SentMessage { id: str, text: str, files: Vec<SentFile> }
+/// What OpenCode shows of a message: only your own words. It reads those only if there's a list of comments too.
+@derive(std.Json) struct Shown { displayText: str, comments: Vec<str> = [] }
+@derive(std.Json) struct SentMessage { id: str, text: str, files: Vec<SentFile>, metadata: Shown }
 @derive(std.Json) struct Value { value: str }
 @derive(std.Json) struct Kind { type: str = "" }
 @derive(std.Json) struct OneMessage { data: Kind = Kind {} }
@@ -66,7 +68,7 @@ fn last_args(to: str) -> str { "session.message.list\n--param\nsessionID=$to\n--
 fn send_args(m: Message, text: str, files: Vec<str>) -> str {
     let sent: Vec<SentFile> = []
     for f in files { sent.push(SentFile { uri: file_address(f), name: if sent.is_empty() { "The mark" } else { "The whole window" } }) }
-    "session.prompt\n--param\nsessionID=${m.to}\n--data\n${std.json.encode(SentMessage { id: m.id.clone(), text: text.clone(), files: move sent })}"
+    "session.prompt\n--param\nsessionID=${m.to}\n--data\n${std.json.encode(SentMessage { id: m.id.clone(), text: text.clone(), files: move sent, metadata: Shown { displayText: m.text.clone() } })}"
 }
 
 /// The types go in the address, because `--param` only keeps the last one of a name.
@@ -80,9 +82,10 @@ fn listen_args() -> str {
     out[0..out.len() - 1].clone()
 }
 
-/// A path as an address, such as file:///C:/Users/me/a%20b.jpg.
+/// A path as an address, such as FILE:///C:/Users/me/a%20b.jpg. It's in capitals because OpenCode's app doesn't show
+/// pictures from a "file:" address in the conversation. To its server both are the same.
 fn file_address(path: str) -> str {
-    let out = "file:///"
+    let out = "FILE:///"
     for b in std.bytes.of_str(std.text.replace(path, "\\", "/")) {
         let plain = is_digit(b) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 47 || b == 58 || b == 45 || b == 46 || b == 95 || b == 126
         if plain { std.text.push_scalar(mut out, b.to_u32()) } else {

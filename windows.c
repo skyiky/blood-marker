@@ -236,8 +236,11 @@ uint32_t pen_bounds(uint64_t hwnd, Area *out) {
 // All screens together.
 void pen_desktop(Area *out) { *out = (Area){GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN)}; }
 
+// Windows titles the desktop "Program Manager", or nothing at all.
 uint64_t pen_title(uint64_t hwnd, uint8_t *out, size_t cap) {
-    wchar_t w[TEXT_CAP];
+    wchar_t w[TEXT_CAP], kind[32] = L"";
+    GetClassNameW((HWND)hwnd, kind, 32);
+    if (!wcscmp(kind, L"Progman") || !wcscmp(kind, L"WorkerW")) return narrow(L"Desktop", out, cap);
     GetWindowTextW((HWND)hwnd, w, 300);
     return narrow(w, out, cap);
 }

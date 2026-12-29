@@ -245,6 +245,12 @@ fn marks_test(mut s: Stage) needs { Lab } {
     if i >= s.a.marks.len() { return }
     let clear = !s.a.marks[i].card.at.meets(s.a.marks[i].area)
     check(mut s, clear, "the card doesn't cover the mark")
+    let to = s.a.marks[i].talk.id.clone()
+    let sent = api(mut s, "session.message.list\n--param\nsessionID=$to\n--param\nlimit=1\n--param\ntype=user")
+    // OpenCode's app skips pictures from a "file:" address, and shows `displayText` instead of the text.
+    let shown = sent.split("\"uri\":\"FILE:///").len() - 1
+    check(mut s, shown > 0 && !sent.contains("\"uri\":\"file:"), "OpenCode shows its pictures: $shown")
+    check(mut s, sent.contains("\"displayText\":\"") && !sent.contains("\"displayText\":\"\""), "and only what was said")
     if !choices(s).is_empty() {
         click(mut s, .Reply(0), 0.0)
         pass(mut s, 0.06)

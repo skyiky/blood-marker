@@ -75,7 +75,7 @@ flowchart LR
 1. **Pressing the button** takes a picture of the screen before there's ink on it, and starts recording. If you let go within a quarter of a second, both are thrown away, and a side button works as a normal click.
 2. **While you draw**, the line is smoothed behind the pointer. Letting go turns it into its final shape: a ring if you went round something, a gentle curve if it was nearly straight, or else a calmer version of what you drew.
 3. **Letting go** cuts the picture down to the marked window and saves the mark up close and the whole window, or only the window if it's small. Hex turns the recording into text.
-4. **OpenCode gets both** through its own `opencode api` command, which also handles signing in. Each conversation gets one hidden instruction: keep answers to a mark short, and end them with up to four replies to pick from.
+4. **OpenCode gets both** through its own `opencode api` command, which also handles signing in. In the conversation you see your words and the pictures. The AI also gets the window's title. Each conversation gets one hidden instruction: keep answers to a mark short, and end them with up to four replies to pick from.
 5. **The card follows along** by listening to OpenCode's events, and shows what the AI is doing until the answer is there. If OpenCode restarts meanwhile, the card catches up.
 
 ## Privacy
