@@ -229,6 +229,45 @@ void pen_cursor(uint32_t hand) { SetCursor(LoadCursorW(NULL, hand == 2 ? IDC_IBE
 // The window you'd click at this point.
 uint64_t pen_window_at(int32_t x, int32_t y) { return (uint64_t)GetAncestor(WindowFromPoint((POINT){x, y}), GA_ROOT); }
 
+// Whether it's a dropdown, a menu or the like, which has its own window but closes by itself.
+static bool pops_up(HWND h) {
+    LONG_PTR style = GetWindowLongPtrW(h, GWL_STYLE), ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+    wchar_t kind[32] = L"";
+    GetClassNameW(h, kind, 32);
+    if (!(style & WS_POPUP) || (style & WS_CAPTION) == WS_CAPTION || ex & WS_EX_APPWINDOW || !wcscmp(kind, L"Progman") || !wcscmp(kind, L"WorkerW") || !wcsncmp(kind, L"Shell_", 6)) return false;
+    return ex & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) || !GetWindowTextLengthW(h);
+}
+
+typedef struct { HWND not; DWORD process; RECT at; HWND found; } Search;
+
+static BOOL CALLBACK is_host(HWND h, LPARAM arg) {
+    Search *s = (Search *)arg;
+    DWORD process = 0, cloaked = 0;
+    RECT r, both;
+    GetWindowThreadProcessId(h, &process);
+    if (h == s->not || process != s->process || !IsWindowVisible(h) || IsIconic(h) || pops_up(h) || !GetWindowTextLengthW(h)) return TRUE;
+    DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof cloaked);
+    if (cloaked || !GetWindowRect(h, &r) || !IntersectRect(&both, &r, &s->at)) return TRUE;
+    s->found = h;
+    return FALSE;
+}
+
+// The window that a dropdown belongs to, or 0 if that's unknown. Any other window belongs to itself.
+uint64_t pen_host(uint64_t hwnd) {
+    HWND h = (HWND)hwnd, up = h;
+    if (!h || !pops_up(h)) return hwnd;
+    while (up && pops_up(up)) up = GetWindow(up, GW_OWNER);
+    RECT r;
+    if (up && IsWindowVisible(up) && GetWindowRect(up, &r) && !IsRectEmpty(&r)) return (uint64_t)up;
+    // Not every app tells Windows, so it's the foremost window of the same program that touches it.
+    Search s = {.not = h};
+    GetWindowThreadProcessId(h, &s.process);
+    GetWindowRect(h, &s.at);
+    InflateRect(&s.at, 8, 8);
+    EnumWindows(is_host, (LPARAM)&s);
+    return (uint64_t)s.found;
+}
+
 static Area area_of(RECT r) { return (Area){r.left, r.top, r.right - r.left, r.bottom - r.top}; }
 
 // Where a window is, without the invisible border Windows adds. Returns 0 if it's gone, 1, or 2 if it's minimized.

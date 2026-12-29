@@ -3,6 +3,8 @@ namespace pen
 
 extern service Try {
     fn page(small: u32) -> u64 = "try_page"
+    fn drop(owned: u32) = "try_drop"
+    fn dropped() -> u64 = "try_dropped"
     fn close() = "try_close"
     fn title(text: [u8]) = "try_title"
     fn top(on: u32) = "try_top"
@@ -208,6 +210,7 @@ fn play(what: str, dir: str, data: str) -> u8 needs { Lab } {
             "rough" => rough_test(mut s)
             "caps" => caps_test(mut s)
             "check" => check_test(mut s)
+            "menu" => menu_test(mut s)
             _ => mouse_test(mut s, what == "key")
         }
         note("${slowest(s)}, ${taken_now()}")
@@ -347,6 +350,31 @@ fn check_test(mut s: Stage) needs { Lab } {
     on_card(mut s, EV_KEY, KEY_ESC)
     pass(mut s, 0.5)
     check(mut s, s.a.marks.is_empty() && Try.front() == front, "Esc throws it away, and the keyboard goes back: ${texts(s)}")
+}
+
+/// Marks something in a dropdown, which closes once the card has the keyboard. The ink should stay with the page.
+fn menu_test(mut s: Stage) needs { Lab } {
+    s.a.checks = true
+    s.a.shy = false
+    for owned in [1u32, 0u32] {
+        let kind = if owned == 1 { "a dropdown that says whose it is" } else { "one that doesn't" }
+        Try.drop(owned)
+        pass(mut s, 0.3)
+        draw_mark(mut s, "brief", Path { at: s.at(278.0, 256.0), w: 44.0 * s.k, h: 17.0 * s.k, turns: 1.0 }, 0.8, 1.7, "")
+        pass(mut s, 0.2)
+        let i = last(s)
+        if i >= s.a.marks.len() { check(mut s, false, "$kind: no mark"); return }
+        check(mut s, Try.dropped() != 0 && !s.a.marks[i].hidden, "$kind: the ink shows while it's open${if Try.dropped() == 0 { ", but it closed early" } else { "" }}")
+        check(mut s, s.a.marks[i].title == "Services", "the title is the page's: ${s.a.marks[i].title}")
+        let _ = until(mut s, 6.0, { s => !field_text(s).is_empty() })
+        pass(mut s, 1.0)
+        let i = last(s)
+        look(mut s, "m$owned-closed")
+        check(mut s, Try.dropped() == 0, "it closes once the card has the keyboard")
+        check(mut s, i < s.a.marks.len() && s.a.marks[i].has_ink() && !s.a.marks[i].hidden, "and the ink is still there")
+        on_card(mut s, EV_KEY, KEY_ESC)
+        pass(mut s, 0.8)
+    }
 }
 
 /// Marks without a word, then picks a conversation and talks on the card.

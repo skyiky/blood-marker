@@ -21,7 +21,7 @@ There's no download, so you [build it yourself](#build-and-run). It's a personal
 
 The pen button is the mouse's forward button unless you [choose another](#the-pen-button).
 
-The ink moves with its window, hides while the window is covered, and goes when you scroll. A mark you make while OpenCode is still working on another joins that work, and both get one answer. If OpenCode asks a question or needs permission, the card shows that too.
+The ink moves with its window, hides while the window is covered, and goes when you scroll. If you mark something in an open dropdown, the ink stays with the app behind it once the dropdown closes, and the picture shows both. A mark you make while OpenCode is still working on another joins that work, and both get one answer. If OpenCode asks a question or needs permission, the card shows that too.
 
 ## Where remarks go
 
@@ -131,6 +131,7 @@ Pictures of each step are saved to `blood-marker-try` in the temp folder, or to 
 | `needs` | Answers permission requests and questions, also when OpenCode gets the answer first |
 | `rough` | Presses Esc and changes the conversation at every possible moment, and restarts OpenCode halfway |
 | `check` | Corrects what was said before it's sent. Takes the keyboard for a moment. |
+| `menu` | Marks something in a dropdown that closes when the card opens. Takes the keyboard for a moment. |
 | `caps` | Taps and holds Caps Lock, together with F13. Quit the pen first, and leave the mouse alone. |
 | `mouse`, `key` | Uses real mouse and key presses, with the forward button or F13. Quit the pen first. Stops if you move the mouse. |
 | `ink`, `card`, `picture` | Draws test marks, cards, or the picture above |

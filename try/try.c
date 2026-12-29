@@ -30,7 +30,41 @@ static void paint(HDC dc, RECT all) {
     }
 }
 
+// A dropdown, which closes as they do: once another window gets the keyboard.
+static volatile HWND g_drop;
+static HWND g_front;
+static LRESULT CALLBACK drop_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_TIMER && GetForegroundWindow() != g_front) DestroyWindow(h);
+    if (m == WM_DESTROY) g_drop = NULL;
+    if (m == WM_PAINT) {
+        PAINTSTRUCT p;
+        RECT r;
+        GetClientRect(h, &r);
+        HDC dc = BeginPaint(h, &p);
+        FillRect(dc, &r, GetSysColorBrush(COLOR_MENU));
+        SetBkMode(dc, TRANSPARENT);
+        SelectObject(dc, g_text);
+        static const wchar_t *const kItems[] = {L"Last hour", L"Last day", L"Last week"};
+        for (int i = 0; i < 3; i++) TextOutW(dc, px(16), px(12 + 34 * i), kItems[i], (int)wcslen(kItems[i]));
+        EndPaint(h, &p);
+        return 0;
+    }
+    return DefWindowProcW(h, m, w, l);
+}
+
+static void open_drop(bool owned) {
+    HINSTANCE me = GetModuleHandleW(NULL);
+    POINT at = {px(230), px(200)};
+    ClientToScreen(g_page, &at);
+    RegisterClassExW(&(WNDCLASSEXW){.cbSize = sizeof(WNDCLASSEXW), .lpfnWndProc = drop_proc, .hInstance = me, .lpszClassName = L"BloodMarkerDrop"});
+    g_front = GetForegroundWindow();
+    g_drop = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"BloodMarkerDrop", L"", WS_POPUP | WS_BORDER, at.x, at.y, px(170), px(120), owned ? g_page : NULL, NULL, me, NULL);
+    ShowWindow(g_drop, SW_SHOWNOACTIVATE);
+    SetTimer(g_drop, 1, 30, NULL);
+}
+
 static LRESULT CALLBACK page_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_APP) open_drop(w != 0);
     if (m == WM_XBUTTONDOWN && GET_XBUTTON_WPARAM(w) == XBUTTON2) InterlockedAdd(&g_side, 1);
     if (m == WM_XBUTTONUP && GET_XBUTTON_WPARAM(w) == XBUTTON2) { InterlockedAdd(&g_side, 10); return TRUE; }
     if (m == WM_LBUTTONDOWN) SetForegroundWindow(h);
@@ -80,6 +114,10 @@ uint64_t try_page(uint32_t small) {
     WaitForSingleObject(ready, INFINITE);
     return (uint64_t)g_page;
 }
+
+// Some apps say which window a dropdown belongs to, and some don't.
+void try_drop(uint32_t owned) { SendMessageW(g_page, WM_APP, owned, 0); }
+uint64_t try_dropped(void) { return (uint64_t)g_drop; }
 
 void try_close(void) { PostMessageW(g_page, WM_CLOSE, 0, 0); }
 

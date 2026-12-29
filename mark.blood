@@ -26,6 +26,10 @@ struct Mark {
     /// The window under it: which, where it was, what it says, and how far it has moved since.
     window: u64 = 0
     home: Area = Area {}
+    /// The dropdown it's on, if any. That soon closes, so the window is the one it belongs to, or none if that's unknown.
+    popup: u64 = 0
+    /// The window and the dropdown together.
+    seen: Area = Area {}
     title: str = ""
     program: str = ""
     by: By = By {}
@@ -151,11 +155,16 @@ fn release_mark(mut a: App, id: u64) needs { World } {
     let line = release_sheet(mut a.marks[i].ink, Native.now())
     let area = bounds_of(line, k).grown(0 - halo_of(k).to_i32() - 2)
     let mid = area.middle()
-    let window = Native.window_at(mid.x.to_i32(), mid.y.to_i32())
+    let top = Native.window_at(mid.x.to_i32(), mid.y.to_i32())
+    let window = Native.host(top)
     a.marks[i].window = window
-    if bounds_of_window(window) is .Some(at) { a.marks[i].home = at.0 }
+    if bounds_of_window(window) is .Some(at) { a.marks[i].home = at.0; a.marks[i].seen = at.0 }
+    if window != top {
+        a.marks[i].popup = top
+        if bounds_of_window(top) is .Some(at) { a.marks[i].seen = if window == 0 { at.0 } else { at.0.join(a.marks[i].home) } }
+    }
     a.marks[i].title = title_of(window)
-    a.marks[i].program = program_of(window)
+    a.marks[i].program = program_of(top)
     a.marks[i].point = point
     a.marks[i].ring = a.marks[i].ink.stroke.closed
     a.marks[i].area = area
@@ -177,7 +186,7 @@ fn save_pictures(mut a: App, id: u64) needs { World } {
     let .Some(i) = spot(a, id) else { return }
     let all = visible(a)
     let (k, area) = (a.marks[i].scale, a.marks[i].area)
-    let window = a.marks[i].home.cut(all)
+    let window = a.marks[i].seen.cut(all)
     if window.empty() { window = area.grown((150.0 * k).to_i32()).cut(all) }
     let w = std.f64.max(area.w.to_f64() + 300.0 * k, 700.0 * k).to_i32()
     let h = std.f64.max(area.h.to_f64() + 200.0 * k, 420.0 * k).to_i32()
@@ -224,7 +233,7 @@ fn saved(mut a: App, task: u64, ok: bool) needs { World } {
 /// What a copy shows: what a ring goes round, without the ring. For other marks, the mark and what's around it.
 fn snip_of(a: App, m: Mark) -> Area needs { Native } {
     let all = visible(a)
-    if m.ring { m.area.grown((-3.0 * m.scale).to_i32()).cut(all) } else { m.area.grown((40.0 * m.scale).to_i32()).cut(m.home.join(m.area)).cut(all) }
+    if m.ring { m.area.grown((-3.0 * m.scale).to_i32()).cut(all) } else { m.area.grown((40.0 * m.scale).to_i32()).cut(m.seen.join(m.area)).cut(all) }
 }
 
 /// Copies what's marked, as it looked before the mark.
@@ -780,7 +789,10 @@ fn track(mut a: App, i: u64) needs { Native } {
     if a.marks[i].scrolled || (!small && (now.w != home.w || now.h != home.h)) { drop_ink(mut a, i); return }
     let by = if small { was } else { By { x: now.x - home.x, y: now.y - home.y } }
     let mid = a.marks[i].area.along(by).middle()
-    a.marks[i].hidden = small || Native.window_at(mid.x.to_i32(), mid.y.to_i32()) != window
+    let top = Native.window_at(mid.x.to_i32(), mid.y.to_i32())
+    // A dropdown can reach outside of its window, and then something else is there once it's closed.
+    let outside = a.marks[i].popup != 0 && !a.marks[i].area.meets(home)
+    a.marks[i].hidden = small || (top != window && top != a.marks[i].popup && !outside)
     if by == was { return }
     a.marks[i].by = by
     a.marks[i].ink.by = by

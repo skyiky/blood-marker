@@ -473,7 +473,7 @@ fn take_event(mut a: App, e: Event) needs { World } {
         EV_PEN_UP => pen_up(mut a, e.time)
         EV_PEN_LOST => { let _ = pen_abort(mut a) }
         EV_LOCK => { let _ = pen_abort(mut a); quiet(mut a) }
-        EV_SCROLL => { let w = Native.window_at(e.x, e.y); for m in mut a.marks { if m.window == w && w != 0 { m.scrolled = true } } }
+        EV_SCROLL => { let w = Native.window_at(e.x, e.y); for m in mut a.marks { if w != 0 && (m.window == w || m.popup == w) { m.scrolled = true } } }
         EV_HOTKEY => key_pressed(mut a, e.key, e.time)
         EV_SAVED => saved(mut a, e.key.to_u64(), e.x != 0)
         EV_HEARD => recorded(mut a, e.key)

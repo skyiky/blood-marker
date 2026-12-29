@@ -21,6 +21,7 @@ extern service Native {
     fn cursor(shape: u32) = "pen_cursor"
 
     fn window_at(x: i32, y: i32) -> u64 = "pen_window_at"
+    fn host(hwnd: u64) -> u64 = "pen_host"
     fn bounds(hwnd: u64, mut out: Area) -> u32 = "pen_bounds"
     fn title(hwnd: u64, mut out: [u8]) -> u64 = "pen_title"
     fn program(hwnd: u64, mut out: [u8]) -> u64 = "pen_program"
