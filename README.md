@@ -11,7 +11,7 @@ There's no download, so you [build it yourself](#build-and-run). It's a personal
 | Hold the pen button, draw, talk while you still hold it, then let go | Ask or tell OpenCode something about what you marked. A sound says that it's listening, and another one that it stopped. |
 | Press Enter, or click the arrow | Send what you said. Until then it waits on the card, so you can correct it. To add to it, hold the pen button on the card and talk. |
 | Mark without saying anything | Only open the card, to copy what you marked or ask about it. It goes by itself after a few seconds. |
-| Click the two sheets on the card | Copy what you marked as a plain picture, at any time while the card is open. What a ring goes round is copied without the ring. |
+| Click the two sheets on the card | Copy a picture of what you marked, with the mark on it, at any time while the card is open. |
 | Click a reply, or point at the card and press its number | Answer |
 | Click the microphone on the card, talk, and click it again | Ask or reply by voice. You can also hold it, or hold the pen button on the card, and let go when you're done. |
 | Type in the card's field | Ask or reply in writing |

@@ -35,8 +35,6 @@ struct Mark {
     by: By = By {}
     /// It's only a point, which doesn't count unless you said something.
     point: bool = false
-    /// It goes round something.
-    ring: bool = false
     files: Vec<str> = []
     said: Option<str> = .None
     why: str = ""
@@ -166,7 +164,6 @@ fn release_mark(mut a: App, id: u64) needs { World } {
     a.marks[i].title = title_of(window)
     a.marks[i].program = program_of(top)
     a.marks[i].point = point
-    a.marks[i].ring = a.marks[i].ink.stroke.closed
     a.marks[i].area = area
     a.marks[i].line = move line
     a.marks[i].phase = .Hearing
@@ -230,16 +227,16 @@ fn saved(mut a: App, task: u64, ok: bool) needs { World } {
     if s.path.is_empty() { copied(mut a, s.mark, ok) }
 }
 
-/// What a copy shows: what a ring goes round, without the ring. For other marks, the mark and what's around it.
+/// What a copy shows: the mark and a bit of what's around it.
 fn snip_of(a: App, m: Mark) -> Area needs { Native } {
     let all = visible(a)
-    if m.ring { m.area.grown((-3.0 * m.scale).to_i32()).cut(all) } else { m.area.grown((40.0 * m.scale).to_i32()).cut(m.seen.join(m.area)).cut(all) }
+    m.area.grown((40.0 * m.scale).to_i32()).cut(m.seen.join(m.area)).cut(all)
 }
 
-/// Copies what's marked, as it looked before the mark.
+/// Copies what's marked, with the mark on it.
 fn copy_marked(mut a: App, i: u64) needs { World } {
     let (id, area, part) = (a.marks[i].id, a.marks[i].area, snip_of(a, a.marks[i]))
-    let ink = if a.marks[i].ring { Canvas {} } else { ink_of(a.marks[i]) }
+    let ink = ink_of(a.marks[i])
     save_part(mut a, id, part, ink, area, 0x7fffffff, "")
 }
 
