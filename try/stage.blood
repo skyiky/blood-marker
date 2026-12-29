@@ -14,6 +14,7 @@ extern service Try {
     fn forward(down: u32) = "try_forward"
     fn key(key: u32, down: u32) = "try_key"
     fn letter(c: u32) = "try_letter"
+    fn capitals() -> u32 = "try_capitals"
     fn pointer(mut out: Area) = "try_pointer"
     fn front() -> u64 = "try_front"
     fn touched() -> u32 = "pen_touched"
@@ -203,6 +204,7 @@ fn play(what: str, dir: str, data: str) -> u8 needs { Lab } {
             "windows" => windows_test(mut s)
             "needs" => needs_test(mut s)
             "rough" => rough_test(mut s)
+            "caps" => caps_test(mut s)
             _ => mouse_test(mut s, what == "key")
         }
         note("${slowest(s)}, ${taken_now()}")

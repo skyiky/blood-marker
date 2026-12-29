@@ -34,7 +34,7 @@ extern service Native {
     fn tray_ticks(paused: u32, login: u32) = "pen_tray_ticks"
     fn tray_end() = "pen_tray_end"
 
-    fn watch(button: u32, key: u32) -> u32 = "pen_watch"
+    fn watch(sides: u32, keys: [u32]) -> u32 = "pen_watch"
     fn unwatch() = "pen_unwatch"
     fn replay() = "pen_replay"
     fn pause(on: u32) = "pen_pause"

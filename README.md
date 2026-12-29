@@ -56,7 +56,10 @@ A drop of blood appears among the tray icons. Right-click it to pause the pen, s
 It's the `button` line in `%LOCALAPPDATA%\BloodMarker\settings.txt`, read when the pen starts:
 
 - `forward` or `back`: a quick click still does what it always did, and only holding it draws.
-- The name of a key, such as `F13` or `Pause`: the key does nothing else while the pen runs, and both side buttons are left alone.
+- The name of a key, such as `F13` or `Pause`: the key does nothing else while the pen runs.
+- `CapsLock`: a quick tap still switches capitals, when you let go of it, and only holding it draws. This suits a laptop, with one hand on the key and the other on the touchpad.
+
+Put commas between them to use more than one, such as `button = F13, CapsLock`. Side buttons that aren't listed are left alone.
 
 A key suits a mouse button that Windows doesn't know, such as the aim button (DPI Shift, G6) of a Logitech G502. In G HUB, give that button a command that presses F13.
 
@@ -84,6 +87,7 @@ flowchart LR
 
 - **What's sent:** your words, the window's title, and the part of the screen where the marked window is. If another window covers some of it, that shows too. The rest of the screen is thrown away as soon as you let go. OpenCode passes all this on to the AI model that conversation uses, so don't mark anything that model's provider shouldn't see.
 - **What isn't sent:** your voice. Hex turns it into text on your PC.
+- **Keys:** if Caps Lock is a pen button, Windows tells the pen about every key you press. It ignores and never keeps any but Caps Lock.
 - **What's kept while a card is open:** its pictures, in `%LOCALAPPDATA%\BloodMarker\marks`. They're deleted when it closes. Recordings are deleted as soon as they're text.
 - **What stays:** OpenCode keeps the pictures it was sent as part of the conversation. The titles of windows you picked a conversation for are in `windows.json` in the same folder. To forget them, quit the pen and delete that file. Errors go to `log.txt`.
 
@@ -119,6 +123,7 @@ Pictures of each step are saved to `blood-marker-try` in the temp folder, or to 
 | `windows` | Checks which windows a picked conversation is remembered for |
 | `needs` | Answers permission requests and questions, also when OpenCode gets the answer first |
 | `rough` | Presses Esc and changes the conversation at every possible moment, and restarts OpenCode halfway |
+| `caps` | Taps and holds Caps Lock, together with F13. Quit the pen first, and leave the mouse alone. |
 | `mouse`, `key` | Uses real mouse and key presses, with the forward button or F13. Quit the pen first. Stops if you move the mouse. |
 | `ink`, `card`, `picture` | Draws test marks, cards, or the picture above |
 | `speed` | Measures how long drawing takes |

@@ -124,6 +124,15 @@ void try_click(uint32_t down) { mouse(down ? MOUSEEVENTF_LEFTDOWN : MOUSEEVENTF_
 void try_forward(uint32_t down) { mouse(down ? MOUSEEVENTF_XDOWN : MOUSEEVENTF_XUP, XBUTTON2, 0, 0); }
 void try_key(uint32_t key, uint32_t down) { SendInput(1, &(INPUT){.type = INPUT_KEYBOARD, .ki = {.wVk = (WORD)key, .dwFlags = down ? 0 : KEYEVENTF_KEYUP}}, sizeof(INPUT)); }
 
+// Whether capitals are on. Only a new thread is sure to know, because others hear about keys through their windows.
+static DWORD WINAPI capitals_thread(void *out) { *(uint32_t *)out = GetKeyState(VK_CAPITAL) & 1; return 0; }
+uint32_t try_capitals(void) {
+    uint32_t on = 0;
+    HANDLE t = CreateThread(NULL, 0, capitals_thread, &on, 0, NULL);
+    if (t) { WaitForSingleObject(t, INFINITE); CloseHandle(t); }
+    return on;
+}
+
 void try_letter(uint32_t c) {
     for (DWORD up = 0; up <= KEYEVENTF_KEYUP; up += KEYEVENTF_KEYUP) SendInput(1, &(INPUT){.type = INPUT_KEYBOARD, .ki = {.wScan = (WORD)c, .dwFlags = KEYEVENTF_UNICODE | up}}, sizeof(INPUT));
 }

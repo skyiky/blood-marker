@@ -3,10 +3,14 @@ namespace pen
 test "the button from the settings" {
     assert button_of("forward").mouse == 2 && button_of(" Back ").mouse == 1
     assert button_of("F13").key == 0x7c && button_of("f1").key == 0x70 && button_of("F24").key == 0x87
-    assert button_of("F").key == 70 && button_of("7").key == 55 && button_of("ScrollLock").mouse == 2
+    assert button_of("F").key == 70 && button_of("7").key == 55 && button_of("ScrollLock").key == 0
     assert button_of("Scroll").key == 145
-    let b = button_of("F25")
-    assert b.mouse == 2 && b.key == 0 && !b.wrong.is_empty()
+    let b = buttons_of("F25")
+    assert b.sides == 2 && b.keys.is_empty() && !b.wrong.is_empty()
+    let two = buttons_of("F13, CapsLock, f13")
+    assert two.sides == 0 && two.keys.len() == 2 && two.keys[1] == 20 && two.names[1] == "CapsLock" && two.wrong.is_empty()
+    let some = buttons_of("back, F25,forward")
+    assert some.sides == 3 && some.wrong.contains("F25") && some.wrong.contains("others")
 }
 
 test "conversations come newest first, without archived ones" {

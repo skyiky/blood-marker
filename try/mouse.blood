@@ -2,6 +2,7 @@
 namespace pen
 
 const KEY_F13: u32 = 0x7c
+const KEY_CAPS: u32 = 0x14
 
 fn stop(mut s: Stage, why: str) { if s.stopped.is_empty() { s.stopped = why.clone() } }
 
@@ -59,7 +60,8 @@ fn mouse_test(mut s: Stage, by_key: bool) needs { Lab } {
     let origin = Area {}
     Try.pointer(mut origin)
     s.pointer = origin
-    if Native.watch(if by_key { 0 } else { 2 }, if by_key { KEY_F13 } else { 0 }) == 0 { check(mut s, false, "The pen button is taken. Quit the pen first."); return }
+    let keys: Vec<u32> = if by_key { [KEY_F13] } else { [] }
+    if Native.watch(if by_key { 0 } else { 2 }, keys) != 0 { check(mut s, false, "The pen button is taken. Quit the pen first."); return }
     mouse_steps(mut s, by_key)
     press(mut s, by_key, false)
     if s.stopped.is_empty() { Try.move_to(origin.x, origin.y) } else { let why = s.stopped.clone(); check(mut s, false, why) }
@@ -180,4 +182,47 @@ fn mouse_steps(mut s: Stage, by_key: bool) needs { Lab } {
     pass(mut s, 0.5)
     let (side, keys) = (Try.side(), Try.typed())
     check(mut s, s.a.marks.is_empty() && side == 0 && keys == 0, "the cross closes it: ${s.a.marks.len()} marks, the page saw $side and $keys keys")
+}
+
+/// Presses Caps Lock where the pointer happens to be, next to F13. Nothing is said, so nothing is sent.
+fn caps_test(mut s: Stage) needs { Lab } {
+    let keys: Vec<u32> = [KEY_F13, KEY_CAPS]
+    if Native.watch(0, keys) != 0 { check(mut s, false, "The pen button is taken. Quit the pen first."); return }
+    let before = Try.capitals()
+    s.a.speech = s.speech("quiet")
+    for round in 1..=2u64 {
+        Try.key(KEY_CAPS, 1)
+        pass(mut s, 0.08)
+        let early = Try.capitals()
+        Try.key(KEY_CAPS, 0)
+        pass(mut s, 0.3)
+        let want = if round == 1 { 1 - before } else { before }
+        let now = Try.capitals()
+        check(mut s, early == 1 - want && now == want && s.a.marks.is_empty(), "a tap switches capitals when it's let go: $early, then $now")
+    }
+    for key in keys {
+        let moved = Try.touched()
+        Try.key(key, 1)
+        // A held key says so again and again.
+        for i in 0..12u64 { pass(mut s, 0.05); if key == KEY_CAPS && i > 4 { Try.key(key, 1) } }
+        let drawing = s.a.marks.len()
+        Try.key(key, 0)
+        pass(mut s, 1.5)
+        let now = Try.capitals()
+        check(mut s, drawing == 1 && s.a.marks.is_empty() && now == before, "holding $key draws, and leaves capitals alone: $drawing, $now, ${texts(s)}, someone moved the mouse ${Try.touched() - moved} times")
+        let _ = until(mut s, 8.0, { s => s.a.marks.is_empty() })
+    }
+    Try.key(KEY_CAPS, 1)
+    pass(mut s, 0.4)
+    Try.key(KEY_F13, 1)
+    pass(mut s, 0.4)
+    let drawing = s.a.marks.len()
+    Try.key(KEY_CAPS, 0)
+    pass(mut s, 0.1)
+    let still = s.a.marks.len()
+    Try.key(KEY_F13, 0)
+    pass(mut s, 1.5)
+    let now = Try.capitals()
+    check(mut s, drawing == 1 && still == 1 && s.a.marks.is_empty() && now == before, "the last one pressed counts: $drawing, $still, ${s.a.marks.len()}")
+    Native.unwatch()
 }

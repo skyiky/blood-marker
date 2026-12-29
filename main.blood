@@ -4,8 +4,11 @@ namespace pen
 const FONTS: str = "OpenMono\nCascadia Mono\nConsolas"
 const NAMES: str = "PAUSE 19,CAPSLOCK 20,SPACE 32,PAGEUP 33,PAGEDOWN 34,END 35,HOME 36,INSERT 45,DELETE 46,APPS 93,NUMLOCK 144,SCROLL 145"
 
-/// The button from the settings: 1 for back and 2 for forward, or else a key.
-struct Button { mouse: u32 = 0, key: u32 = 0, wrong: str = "" }
+/// A button from the settings: 1 for back and 2 for forward, or else a key. Neither if there's no such button.
+struct Button { mouse: u32 = 0, key: u32 = 0 }
+
+/// All of them. The names go with the keys.
+struct Buttons { sides: u32 = 0, keys: Vec<u32> = [], names: Vec<str> = [], wrong: str = "" }
 
 /// Understands forward, back, F1 to F24, letters, digits and a few names of keys.
 fn button_of(name: str) -> Button {
@@ -20,7 +23,21 @@ fn button_of(name: str) -> Button {
         let part = k.split(" ")
         if std.text.ascii_lower_str(part[0]) == n { return Button { key: (std.text.parse_u64(part[1]) ?? 0).to_u32() } }
     }
-    Button { mouse: 2, wrong: "There's no button or key called \"$name\", so the pen uses the forward button." }
+    Button {}
+}
+
+/// Understands names with commas between them, such as "F13, CapsLock".
+fn buttons_of(names: str) -> Buttons {
+    let all = Buttons {}
+    for part in names.split(",") {
+        let name = part.trim()
+        let b = button_of(name)
+        if b.mouse != 0 { all.sides = all.sides | b.mouse } else if b.key == 0 { all.wrong = "There's no button or key called \"$name\"" } else if !all.keys.any({ k => k == b.key }) { all.keys.push(b.key); all.names.push(name) }
+    }
+    let none = all.sides == 0 && all.keys.is_empty()
+    if none { all.sides = 2 }
+    if !all.wrong.is_empty() { all.wrong.push(if none { ", so the pen uses the forward button." } else { ", but the others work." }) }
+    all
 }
 
 fn chosen_button(home: str) -> str needs { std.sys.Fs } {
@@ -60,9 +77,12 @@ fn run_pen(home: str, user: str, data: str) needs { World } {
     if Native.begin(std.bytes.of_str("BloodMarker")) == 0 { return }
     let a = new_app(home, user, data)
     Native.crashes(std.bytes.of_str("$home\\log.txt"))
-    let name = chosen_button(home)
-    let b = button_of(name)
-    if Native.watch(b.mouse, b.key) == 0 { b.wrong = "Another app uses $name, so the pen doesn't work. Choose another button in settings.txt." }
+    let b = buttons_of(chosen_button(home))
+    let taken = Native.watch(b.sides, b.keys)
+    if taken != 0 {
+        let at = b.keys.find_index({ k => k == taken })
+        b.wrong = if at is .Some(i) { "Another app uses ${b.names[i]}, so the pen doesn't listen to it. Choose another button in settings.txt." } else { "Windows doesn't let the pen see its buttons." }
+    }
     let icon = tray_icon()
     Native.tray(icon.px, icon.w.to_u32(), std.bytes.of_str(b.wrong))
     Native.tray_ticks(0, Native.login(0))
