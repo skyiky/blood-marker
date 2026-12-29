@@ -183,9 +183,9 @@ fn save_pictures(mut a: App, id: u64) needs { World } {
     let close = Area { x, y, w, h }.cut(window)
     let one = close.w.to_f64() * close.h.to_f64() > 0.6 * window.w.to_f64() * window.h.to_f64()
     let ink = ink_of(a.marks[i])
-    let name = "${a.home}\\marks\\${random_name()}"
-    save_part(mut a, id, if one { window } else { close }, ink, area, 1568, "$name-mark.jpg")
-    if !one { save_part(mut a, id, window, ink, area, 1568, "$name-window.jpg") }
+    let (folder, name, title) = ("${a.home}\\marks", random_name(), a.marks[i].title.clone())
+    save_part(mut a, id, if one { window } else { close }, ink, area, 1568, "$folder\\${picture_name(name, "mark", title)}")
+    if !one { save_part(mut a, id, window, ink, area, 1568, "$folder\\${picture_name(name, "window", title)}") }
 }
 
 /// The ink by itself, to lay over a picture. It covers the box that `bounds_of` its line gives.
@@ -435,7 +435,8 @@ fn step_post(mut a: App, i: u64) needs { World } {
     a.marks[i].last.alone = alone
     a.marks[i].step = .Rest
     let given = a.marks[i].given
-    let text = if given { a.marks[i].last.text.clone() } else { "${a.marks[i].last.text}\n\nBlood marker: marked in \"${a.marks[i].title}\"" }
+    // The pictures' names say the rest.
+    let text = if given || !a.marks[i].files.is_empty() { a.marks[i].last.text.clone() } else { "${a.marks[i].last.text}\n\nBlood marker: marked in \"${a.marks[i].title}\"" }
     let args = send_args(a.marks[i].last, text, if given { [] } else { a.marks[i].files.clone() })
     let message = a.marks[i].last.id.clone()
     ask(mut a, .Send, args, id, message, to)

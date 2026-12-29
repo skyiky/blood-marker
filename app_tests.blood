@@ -18,10 +18,12 @@ test "conversations come newest first, without archived ones" {
 
 test "what goes to OpenCode" {
     assert file_address("C:\\Users\\me\\a b#é.jpg") == "FILE:///C:/Users/me/a%20b%23%C3%A9.jpg"
-    let m = Message { id: "msg_1", text: "Why?", to: "ses_1" }
+    let m = Message { id: "msg_1", to: "ses_1" }
     let lines = send_args(m, "Why?\n\"so\"", ["C:\\a.jpg", "C:\\b.jpg"]).lines()
     assert lines.len() == 5 && lines[2] == "sessionID=ses_1"
-    assert lines[4] == "{\"id\":\"msg_1\",\"text\":\"Why?\\n\\\"so\\\"\",\"files\":[{\"uri\":\"FILE:///C:/a.jpg\",\"name\":\"The mark\"},{\"uri\":\"FILE:///C:/b.jpg\",\"name\":\"The whole window\"}],\"metadata\":{\"displayText\":\"Why?\",\"comments\":[]}}"
+    assert lines[4] == "{\"id\":\"msg_1\",\"text\":\"Why?\\n\\\"so\\\"\",\"files\":[{\"uri\":\"FILE:///C:/a.jpg\",\"name\":\"The mark\"},{\"uri\":\"FILE:///C:/b.jpg\",\"name\":\"The whole window\"}]}"
+    assert picture_name("1f", "mark", "a/b: \"c\" - Chrome") == "Blood marker 1f mark in a b   c  - Chrome.jpg"
+    assert picture_name("1f", "window", " ") == "Blood marker 1f window.jpg"
 }
 
 test "why something didn't work" {

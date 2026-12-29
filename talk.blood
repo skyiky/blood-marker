@@ -1,7 +1,7 @@
 /// Talks to OpenCode through its own command, which finds, starts and signs in to it. So this never sees the password.
 namespace pen
 
-const LESSON: str = "A message with a line that starts with \"Blood marker:\" comes from a pen that draws on the user's screen. They marked something and said a remark about it. The first picture shows the mark in crimson. If there's a second one, it shows the whole window.\nThey read your answer on a small card next to the mark, not here. So when you answer such a message, or a short reply that follows one, use one or two short, plain sentences, at most 40 words, without headings, tables or code blocks. Do the work itself as usual.\nIf there's something sensible to do next, end with one last line like this, with one to four replies of at most four words each to pick from:\nReplies: Fix it | Show me the code | Leave it\nLeave that line out if there's nothing to choose."
+const LESSON: str = "A message with pictures whose file names start with \"Blood marker\", or with a line that starts with \"Blood marker:\", comes from a pen that draws on the user's screen. They marked something and said a remark about it. The first picture shows the mark in crimson. If there's a second one, it shows the whole window. The file names end with that window's title.\nThey read your answer on a small card next to the mark, not here. So when you answer such a message, or a short reply that follows one, use one or two short, plain sentences, at most 40 words, without headings, tables or code blocks. Do the work itself as usual.\nIf there's something sensible to do next, end with one last line like this, with one to four replies of at most four words each to pick from:\nReplies: Fix it | Show me the code | Leave it\nLeave that line out if there's nothing to choose."
 
 /// A conversation. Without an ID it's none.
 struct Talk { id: str = "", title: str = "", folder: str = "", busy: f64 = 0.0 }
@@ -41,9 +41,7 @@ struct Call {
 @derive(std.Json) struct SessionList { data: Vec<SessionInfo> = [] }
 @derive(std.Json) struct NewSession { location: Place }
 @derive(std.Json) struct SentFile { uri: str, name: str }
-/// What OpenCode shows of a message: only your own words. It reads those only if there's a list of comments too.
-@derive(std.Json) struct Shown { displayText: str, comments: Vec<str> = [] }
-@derive(std.Json) struct SentMessage { id: str, text: str, files: Vec<SentFile>, metadata: Shown }
+@derive(std.Json) struct SentMessage { id: str, text: str, files: Vec<SentFile> }
 @derive(std.Json) struct Value { value: str }
 @derive(std.Json) struct Kind { type: str = "" }
 @derive(std.Json) struct OneMessage { data: Kind = Kind {} }
@@ -68,7 +66,23 @@ fn last_args(to: str) -> str { "session.message.list\n--param\nsessionID=$to\n--
 fn send_args(m: Message, text: str, files: Vec<str>) -> str {
     let sent: Vec<SentFile> = []
     for f in files { sent.push(SentFile { uri: file_address(f), name: if sent.is_empty() { "The mark" } else { "The whole window" } }) }
-    "session.prompt\n--param\nsessionID=${m.to}\n--data\n${std.json.encode(SentMessage { id: m.id.clone(), text: text.clone(), files: move sent, metadata: Shown { displayText: m.text.clone() } })}"
+    "session.prompt\n--param\nsessionID=${m.to}\n--data\n${std.json.encode(SentMessage { id: m.id.clone(), text: text.clone(), files: move sent })}"
+}
+
+/// What a picture's file is called. OpenCode tells the AI this, but doesn't show it in the conversation, so it also says
+/// what the picture is and which window it's from.
+fn picture_name(id: str, what: str, title: str) -> str {
+    let safe = ""
+    let n: u64 = 0
+    for c in title.chars() {
+        if n == 100 { break }
+        n += 1
+        // Windows doesn't allow these in names: control characters and " * / : < > ? \ |
+        let bad = c < 32 || c == 34 || c == 42 || c == 47 || c == 58 || c == 60 || c == 62 || c == 63 || c == 92 || c == 124
+        std.text.push_scalar(mut safe, if bad { 32 } else { c })
+    }
+    safe = safe.trim()
+    "Blood marker $id $what${if safe.is_empty() { "" } else { " in $safe" }}.jpg"
 }
 
 /// The types go in the address, because `--param` only keeps the last one of a name.
