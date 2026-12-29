@@ -1,0 +1,121 @@
+# Blood Pen
+
+A pen for the whole Windows screen that talks to [OpenCode](https://opencode.ai), written in [Blood](https://github.com/anomalyco/blood). Hold a mouse button, mark anything in any app, say a remark and let go. A picture of the mark and your words go to OpenCode, and the answer appears on a card next to the mark.
+
+<img src="docs/blood-pen.png" width="586" alt="A table of services. The slowest time is circled in crimson, and a dark card next to it explains why it's slow, with three replies to pick from.">
+
+There's no download, so you [build it yourself](#build-and-run). It's a personal project, only tried on Windows 11.
+
+| Do this | To |
+| --- | --- |
+| Hold the pen button, draw, talk while you still hold it, then let go | Ask or tell OpenCode something about what you marked |
+| Mark without saying anything | Copy it as a plain picture. On the card you can still pick a conversation and ask about it. |
+| Click a reply, or point at the card and press its number | Answer |
+| Click the microphone on the card, talk, and click it again | Ask or reply by voice. You can also hold it, or hold the pen button on the card, and let go when you're done. |
+| Type in the card's field | Ask or reply in writing |
+| Press Esc while drawing, in the first few seconds after, or while pointing at the card | Take the remark back. If OpenCode only started working because of it, it stops. |
+| Click the conversation's name on the card | Send it to another conversation |
+| Click the × | Close the card. OpenCode carries on. |
+
+The pen button is the mouse's forward button unless you [choose another](#the-pen-button).
+
+The ink moves with its window, hides while the window is covered, and goes when you scroll. A mark you make while OpenCode is still working on another joins that work, and both get one answer. If OpenCode asks a question or needs permission, the card shows that too.
+
+## Where remarks go
+
+They go to the conversation where the AI last started working, which is usually the one you last wrote in. If you pick another one on the card, the pen remembers it for that window. The next mark goes to the first of these that fits:
+
+1. The conversation you picked for the same page or file.
+2. The one you picked for pages whose titles only differ in numbers, such as two pull requests.
+3. The one you picked for other pages of the same site or project.
+4. The usual one.
+
+If you picked different conversations for the pages in step 2 or 3, those say nothing, and it's the usual one.
+
+## Build and run
+
+```powershell
+.\build.ps1
+.\blood-pen.exe
+```
+
+This needs an x86-64 PC (not ARM) with:
+
+- [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22) in `%LOCALAPPDATA%\Programs\Blood`. Other versions may not work, because Blood still changes a lot.
+- [LLVM 23](https://github.com/llvm/llvm-project/releases) in `%LOCALAPPDATA%\Programs\LLVM-23`.
+- Visual Studio's C++ tools with the Windows SDK.
+- OpenCode, and [Hex](https://hex.kitlangton.com) with a speech model. Without Hex you can still mark and type.
+
+If Blood or LLVM is somewhere else, change the paths in `dev.ps1`. The build runs the tests first.
+A drop of blood appears among the tray icons. Right-click it to pause the pen, start it with Windows, or quit.
+
+### The pen button
+
+It's the `button` line in `%LOCALAPPDATA%\BloodPen\settings.txt`, read when the pen starts:
+
+- `forward` or `back`: a quick click still does what it always did, and only holding it draws.
+- The name of a key, such as `F13` or `Pause`: the key does nothing else while the pen runs, and both side buttons are left alone.
+
+A key suits a mouse button that Windows doesn't know, such as the aim button (DPI Shift, G6) of a Logitech G502. In G HUB, give that button a command that presses F13.
+
+## How it works
+
+```mermaid
+flowchart LR
+    B[Mouse button] --> I[Ink on the screen]
+    B --> S[Picture of the window]
+    B --> V[Recording]
+    V --> H[Hex, on this PC]
+    S --> O[OpenCode]
+    H --> O
+    O --> C[Card next to the mark]
+    C -->|your reply| O
+```
+
+1. **Pressing the button** takes a picture of the screen before there's ink on it, and starts recording. If you let go within a quarter of a second, both are thrown away, and a side button works as a normal click.
+2. **While you draw**, the line is smoothed behind the pointer. Letting go turns it into its final shape: a ring if you went round something, a gentle curve if it was nearly straight, or else a calmer version of what you drew.
+3. **Letting go** cuts the picture down to the marked window and saves the mark up close and the whole window, or only the window if it's small. Hex turns the recording into text.
+4. **OpenCode gets both** through its own `opencode api` command, which also handles signing in. Each conversation gets one hidden instruction: keep answers to a mark short, and end them with up to four replies to pick from.
+5. **The card follows along** by listening to OpenCode's events, and shows what the AI is doing until the answer is there. If OpenCode restarts meanwhile, the card catches up.
+
+## Privacy
+
+- **What's sent:** your words, the window's title, and the part of the screen where the marked window is. If another window covers some of it, that shows too. The rest of the screen is thrown away as soon as you let go.
+- **What's kept while a card is open:** its pictures, in `%LOCALAPPDATA%\BloodPen\marks`. They're deleted when it closes. Recordings are deleted as soon as they're text.
+- **What stays:** OpenCode keeps the pictures it was sent as part of the conversation. The titles of windows you picked a conversation for are in `windows.json` in the same folder. To forget them, quit the pen and delete that file. Errors go to `log.txt`.
+
+## Files
+
+The pen is one loop: it takes what happened, moves each mark along, and draws the next picture. Everything that has to wait, such as an answer, runs in the background and is looked at in each round.
+
+| File | Contents |
+| --- | --- |
+| `main.blood` | Starting: settings, the button and the tray icon |
+| `app.blood` | The loop, the pen button, background programs, listening to OpenCode, recordings |
+| `mark.blood` | One mark, from the first drop of ink until its card is closed |
+| `talk.blood`, `answer.blood` | What's asked of OpenCode, and reading its answers, questions and permission requests |
+| `memory.blood` | Which conversation you picked for a window |
+| `stroke.blood`, `ink.blood`, `sheet.blood` | The shape of a line, its color and light, and its window |
+| `card.blood`, `field.blood`, `words.blood`, `canvas.blood` | The card, its text field, wrapping text, and drawing boxes, shapes and letters |
+| `win.blood`, `*.c` | What only Windows can do: windows, the mouse button, screen pictures, the microphone, letters, and running programs |
+
+## Trying it without a mouse
+
+`try.ps1` runs the pen on a page of its own, with a voice from Windows instead of the microphone. It starts a separate OpenCode server and deletes its conversations afterwards, but the questions go to your default model.
+
+```powershell
+.\try.ps1 marks
+```
+
+Pictures of each step are saved to `blood-pen-try` in the temp folder, or to a folder you add at the end.
+| Name | What it does |
+| --- | --- |
+| `marks` | Marks with a remark, picks a reply, makes two marks in a row, and one without a word |
+| `voice` | Marks without a word, picks a conversation, then talks on the card |
+| `windows` | Checks which windows a picked conversation is remembered for |
+| `needs` | Answers permission requests and questions, also when OpenCode gets the answer first |
+| `rough` | Presses Esc and changes the conversation at every possible moment, and restarts OpenCode halfway |
+| `mouse`, `key` | Uses real mouse and key presses, with the forward button or F13. Quit the pen first. Stops if you move the mouse. |
+| `ink`, `card`, `picture` | Draws test marks, cards, or the picture above |
+| `speed` | Measures how long drawing takes |
+| `microphone` | Records you for four seconds, and says how loud that was and what Hex understood |

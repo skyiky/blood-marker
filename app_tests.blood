@@ -1,0 +1,57 @@
+namespace pen
+
+test "the button from the settings" {
+    assert button_of("forward").mouse == 2 && button_of(" Back ").mouse == 1
+    assert button_of("F13").key == 0x7c && button_of("f1").key == 0x70 && button_of("F24").key == 0x87
+    assert button_of("F").key == 70 && button_of("7").key == 55 && button_of("ScrollLock").mouse == 2
+    assert button_of("Scroll").key == 145
+    let b = button_of("F25")
+    assert b.mouse == 2 && b.key == 0 && !b.wrong.is_empty()
+}
+
+test "conversations come newest first, without archived ones" {
+    let all = talks_in("{\"data\":[{\"id\":\"a\",\"title\":\"Old\",\"time\":{\"created\":5,\"busy\":10}},{\"id\":\"b\",\"title\":\"\",\"location\":{\"directory\":\"D:\\\\x\"},\"time\":{\"created\":20}}]}")
+    assert all.len() == 2 && all[0].id == "b" && all[0].title == "New conversation" && all[0].folder == "D:\\x"
+    assert talk_in("{\"data\":{\"id\":\"a\",\"time\":{\"archived\":3}}}").id.is_empty()
+    assert talk_in("{\"data\":{\"id\":\"a\",\"title\":\"T\",\"time\":{\"created\":3}}}").title == "T"
+}
+
+test "what goes to OpenCode" {
+    assert file_address("C:\\Users\\me\\a b#é.jpg") == "file:///C:/Users/me/a%20b%23%C3%A9.jpg"
+    let m = Message { id: "msg_1", to: "ses_1" }
+    let lines = send_args(m, "Why?\n\"so\"", ["C:\\a.jpg", "C:\\b.jpg"]).lines()
+    assert lines.len() == 5 && lines[2] == "sessionID=ses_1"
+    assert lines[4] == "{\"id\":\"msg_1\",\"text\":\"Why?\\n\\\"so\\\"\",\"files\":[{\"uri\":\"file:///C:/a.jpg\",\"name\":\"The mark\"},{\"uri\":\"file:///C:/b.jpg\",\"name\":\"The whole window\"}]}"
+}
+
+test "why something didn't work" {
+    assert reason_in("{\"message\":\"No such session\"}", "") == "No such session"
+    assert reason_in("", "Error: refused\nmore") == "Error: refused"
+    assert reason_in("", "") == "OpenCode didn't take that."
+}
+
+fn beside(mark: Area, taken: Vec<Area>) -> Area { place_for(Card { mark, scale: 1.0, space: Area { w: 1920, h: 1040 } }, 330, 200, taken) }
+
+test "a card goes next to its mark" {
+    let m = Area { x: 800, y: 400, w: 200, h: 60 }
+    let right = beside(m, [])
+    assert right.x == 1014 && !right.meets(m)
+    // Another card is there already.
+    let left = beside(m, [right])
+    assert left.right() == 786
+    // At the edge of the screen there's only room on the left.
+    let edge = Area { x: 1700, y: 1000, w: 200, h: 30 }
+    let b = beside(edge, [])
+    assert b.right() == 1686 && b.bottom() <= 1040
+    // The mark fills the screen.
+    let c = beside(Area { x: 10, y: 10, w: 1900, h: 1020 }, [])
+    assert c.right() <= 1920 && c.x > 1500
+}
+test "holding still is a point, and a small ring isn't" {
+    let s = Stroke { scale: 1.5 }
+    for i in 0..60u64 { add_point(mut s, P { x: 100.0 + 2.6 * std.f64.sin(i.to_f64() * 0.4), y: 100.0 + 2.6 * std.f64.sin(i.to_f64() * 0.3) }, i.to_f64() * 0.01) }
+    assert only_point(s)
+    let r = Stroke { scale: 1.5 }
+    for i in 0..60u64 { add_point(mut r, P { x: 100.0 + 14.0 * std.f64.cos(i.to_f64() * 0.105), y: 100.0 + 14.0 * std.f64.sin(i.to_f64() * 0.105) }, i.to_f64() * 0.01) }
+    assert !only_point(r)
+}

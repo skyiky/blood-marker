@@ -1,0 +1,514 @@
+/// The answer next to a mark. It never takes the keyboard, unless you click its text field.
+namespace pen
+
+/// All sizes are in points. A screen's scale makes them pixels.
+const WIDE: f64 = 330.0
+const ROUND: f64 = 12.0
+/// How far the shadow reaches.
+const REACH: f64 = 60.0
+const TEXT: f64 = 13.0
+const SMALL: f64 = 12.0
+const MOST_BODY: f64 = 300.0
+/// Seconds that it takes to appear, to grow to its full size, and to show that a reply was picked.
+const FADE: f64 = 0.11
+const GROW: f64 = 0.19
+const PICK: f64 = 0.17
+
+const RED: u32 = 0xdc1f3a
+const WHITE: u32 = 0xffffff
+const BRIGHT: u32 = 0xe6e6e6
+const PROSE: u32 = 0xc8c8cc
+const QUIET: u32 = 0x8a8a8a
+const DIM: u32 = 0x85858a
+
+/// What it says. Empty parts aren't there.
+@derive(Eq) struct View {
+    remark: str = ""
+    text: str = ""
+    /// What the AI is doing.
+    now: str = ""
+    replies: Vec<str> = []
+    /// What the text field says while it's empty. Without it there's no field.
+    prompt: str = ""
+    busy: bool = false
+}
+
+/// What can be pointed at.
+@derive(Copy, Eq) enum Hot { None, Title, Close, Mic, Field, Reply(u64) }
+
+/// What was done on a card.
+enum Act { None, Picked(u64), Typed(str), Title, Close, Back, Mic, MicUp }
+
+struct Card {
+    /// The mark it belongs to, its own window, and the one for its shadow, because clicks have to go through that.
+    id: u64 = 0
+    hwnd: u64 = 0
+    shade: u64 = 0
+    title: str = ""
+    view: View = View {}
+    /// What the text field says for now, if it's not the usual.
+    note: str = ""
+    /// The microphone is on, and how large and bright its glow is.
+    held: bool = false
+    glow: f64 = 0.7
+    shine: f64 = 0.0
+    mic: bool = false
+    field: Field = Field {}
+    /// The mark, the part of its screen that's free, and how far its window has moved.
+    mark: Area = Area {}
+    space: Area = Area {}
+    scale: f64 = 1.0
+    by: By = By {}
+    placed: By = By {}
+    /// How visible it is, up to 255.
+    alpha: u32 = 0
+    /// Where it is, in screen pixels.
+    at: Area = Area {}
+    /// The picture without what moves, and what's where on it.
+    base: Canvas = Canvas {}
+    hits: Vec<(Hot, Area)> = []
+    hot: Hot = .None
+    pointed: bool = false
+    /// When the pointer last moved here.
+    moved: f64 = -100.0
+    picked: Option<u64> = .None
+    picked_at: f64 = 0.0
+    told: bool = false
+    /// When the button went down on the microphone, if that began it.
+    mic_at: f64 = 0.0
+    scroll: f64 = 0.0
+    most_scroll: f64 = 0.0
+    born: f64 = 0.0
+    left: f64 = 0.0
+    /// It has to be drawn again, or only its moving parts.
+    stale: bool = true
+    grown: bool = false
+    pulse: f64 = 0.0
+    caret: bool = false
+    /// The window that had the keyboard before.
+    before: u64 = 0
+}
+
+/// A piece of text and where it goes, in pixels.
+struct Word { text: str, style: u32, size: f64, x: f64, base: f64, color: Color, clip: Area }
+
+fn new_card(id: u64, mark: Area, title: str, mic: bool, now: f64) -> Card needs { Native } {
+    let shade = Native.window(0, 0)
+    let (space, scale) = screen_at(mark.middle().x.to_i32(), mark.middle().y.to_i32())
+    let grown = Native.animations() == 0
+    Card { id, hwnd: Native.window(1, shade), shade, title: title.clone(), mic, mark, space, scale, born: now, grown }
+}
+
+/// It's still there, and not on its way out.
+fn Card.open(c: Card) -> bool { c.left == 0.0 }
+fn Card.used(c: Card, now: f64) -> bool { c.pointed && now - c.moved < 4.0 }
+/// It has a text field now, so you can also say something.
+fn Card.answerable(c: Card) -> bool { !c.view.prompt.is_empty() }
+
+fn show(mut c: Card, move v: View) {
+    if v == c.view { return }
+    if v.text != c.view.text && !v.busy { c.scroll = 0.0 }
+    if v.replies != c.view.replies || v.busy != c.view.busy { c.picked = .None; c.told = false }
+    c.view = move v
+    if !c.held { c.note = "" }
+    c.stale = true
+}
+
+fn call_card(mut c: Card, title: str) { if c.title != title { c.title = title.clone(); c.stale = true } }
+
+fn listen_on(mut c: Card, on: bool, note: str) {
+    c.held = on
+    c.note = note.clone()
+    c.glow = 0.7
+    c.shine = 0.0
+    c.stale = true
+}
+
+/// What was said, after what was typed already.
+fn take_said(mut c: Card, said: str) -> str {
+    let all = "${c.field.text.trim()} $said".trim()
+    clear_field(mut c.field)
+    c.stale = true
+    all
+}
+
+fn press_reply(mut c: Card, i: u64, now: f64) {
+    if !(c.picked is .None) || i >= c.view.replies.len() { return }
+    c.picked = .Some(i)
+    c.picked_at = now
+    c.told = false
+    c.stale = true
+}
+
+// ---------------------------------------------------------------- mouse and keyboard
+
+/// Gives the keyboard back to the app it came from.
+fn give_back(mut c: Card) needs { Native } {
+    if !c.field.on { return }
+    c.field.on = false
+    c.stale = true
+    let _ = Native.focus(c.hwnd, 0)
+    if c.before != 0 && c.before != c.hwnd { Native.front(c.before) }
+    c.before = 0
+}
+
+fn hot_at(c: Card, x: i32, y: i32) -> Hot {
+    for h in c.hits { if h.1.has(x, y) { return h.0 } }
+    .None
+}
+
+fn field_x(c: Card) -> f64 { 15.0 * c.scale }
+
+fn card_event(mut c: Card, e: Event) -> Act needs { Native } {
+    if !c.open() { return .None }
+    match e.kind {
+        EV_MOVE => {
+            c.pointed = true
+            c.moved = e.time
+            let hot = hot_at(c, e.x, e.y)
+            if hot != c.hot { c.hot = hot; c.stale = true }
+            Native.cursor(match hot { .None => 0, .Field => 2, _ => 1 })
+            if c.field.pressed { let to = place_at(c.field.text, e.x.to_f64() - field_x(c) + c.field.shift, TEXT * c.scale); move_caret(mut c.field, to, true); c.stale = true }
+        }
+        EV_LEAVE => { c.pointed = false; if c.hot != Hot.None { c.hot = .None; c.stale = true } }
+        EV_DOWN => match hot_at(c, e.x, e.y) {
+            .Field => {
+                if !c.field.on { c.before = Native.focus(c.hwnd, 1); c.field.on = true }
+                field_down(mut c.field, e.x.to_f64() - field_x(c), TEXT * c.scale, e.key & 4 != 0, e.time)
+                c.stale = true
+            }
+            .Mic => { c.mic_at = if c.held { 0.0 } else { e.time }; return .Mic }
+            _ => {}
+        }
+        EV_UP => {
+            if c.field.pressed { c.field.pressed = false; return .None }
+            // Click to talk and click again to send, or hold it while you talk.
+            if c.mic_at > 0.0 { let long = e.time - c.mic_at > 0.4; c.mic_at = 0.0; if long && c.held { return .MicUp }; return .None }
+            match hot_at(c, e.x, e.y) { .Title => return .Title, .Close => return .Close, .Reply(i) => press_reply(mut c, i, e.time), _ => {} }
+        }
+        EV_WHEEL => { c.scroll = std.f64.clamp(c.scroll - 0.4 * e.y.to_f64(), 0.0, c.most_scroll); c.stale = true }
+        EV_BLUR => { if c.field.on { c.field.on = false; let _ = Native.focus(c.hwnd, 0); c.stale = true } }
+        EV_LETTER => { put_text(mut c.field, std.text.from_scalar(e.key)); c.field.since = e.time; c.stale = true }
+        EV_KEY => {
+            c.field.since = e.time
+            c.stale = true
+            if e.key == KEY_ENTER {
+                if c.held { return .Mic }
+                let text = c.field.text.trim()
+                if text.is_empty() { return .None }
+                clear_field(mut c.field)
+                give_back(mut c)
+                return .Typed(text)
+            }
+            if e.key == KEY_ESC {
+                if c.held { return .Back }
+                clear_field(mut c.field)
+                give_back(mut c)
+                return .None
+            }
+            field_key(mut c.field, e.key, e.x != 0, e.y != 0)
+        }
+        _ => {}
+    }
+    .None
+}
+
+// ---------------------------------------------------------------- what it looks like
+
+/// The middle of a line of text is this far above the line it stands on.
+fn base_in(y: f64, tall: f64, size: f64) -> f64 { y + tall / 2.0 + size * 0.35 }
+
+/// Adds lines of text from `y` on, each this tall. Returns where they end.
+fn put_lines(mut out: Vec<Word>, lines: Vec<Vec<Bit>>, look: Word, y: f64, tall: f64, strong: Color) -> f64 {
+    let at = y
+    for line in lines {
+        for b in line { out.push(Word { text: b.text.clone(), style: look.style | if b.bold { BOLD } else { 0 }, x: look.x + b.x, base: base_in(at, tall, look.size), color: if b.strong { strong } else { look.color }, size: look.size, clip: look.clip }) }
+        at += tall
+    }
+    at
+}
+
+fn row_area(x: f64, y: f64, w: f64, h: f64) -> Area { area_of(std.f64.round(x).to_i32(), std.f64.round(y).to_i32(), std.f64.round(x + w).to_i32(), std.f64.round(y + h).to_i32()) }
+
+/// Works out where everything goes and draws it, except for what moves. All in pixels.
+fn draw_card(mut c: Card, mut widths: Widths) needs { Native } {
+    let k = c.scale
+    let wide = std.f64.round(WIDE * k).to_i32()
+    let words: Vec<Word> = []
+    let hits: Vec<(Hot, Area)> = []
+    let look = Word { text: "", style: PLAIN, size: TEXT * k, x: 15.0 * k, base: 0.0, color: rgb(PROSE), clip: Area { w: wide, h: 100000 } }
+    let small = Word { text: "", size: SMALL * k, color: rgb(DIM), ..look.clone() }
+    let long = 300.0 * k
+    c.stale = false
+
+    // The conversation, with an arrow because it can be changed, and a cross.
+    let title = cut_text(c.title, PLAIN, SMALL * k, 226.0 * k, mut widths)
+    let title_w = width_of(mut widths, title, PLAIN, SMALL * k)
+    words.push(Word { text: title, x: 33.0 * k, base: base_in(5.0 * k, 30.0 * k, SMALL * k), color: rgb(if c.hot == Hot.Title { WHITE } else { QUIET }), ..small.clone() })
+    hits.push((.Title, row_area(15.0 * k, 5.0 * k, 33.0 * k + title_w, 30.0 * k)))
+    let cross = width_of(mut widths, "×", PLAIN, 17.0 * k)
+    words.push(Word { text: "×", size: 17.0 * k, x: 310.0 * k - cross / 2.0, base: base_in(3.5 * k, 30.0 * k, 17.0 * k), color: rgb(if c.hot == Hot.Close { RED } else { DIM }), ..look.clone() })
+    hits.push((.Close, row_area(295.0 * k, 5.0 * k, 30.0 * k, 30.0 * k)))
+
+    let y = 39.0 * k
+    if !c.view.remark.is_empty() {
+        let lines = wrap([Run { text: c.view.remark.clone() }], ITALIC, TEXT * k, long, mut widths)
+        y = put_lines(mut words, lines, Word { text: "", style: ITALIC, color: rgb(QUIET), ..look.clone() }, y, 19.0 * k, rgb(QUIET)) + 8.0 * k
+    }
+    c.most_scroll = 0.0
+    if !c.view.text.is_empty() {
+        let lines = wrap(runs_of(plain_lines(c.view.text)), PLAIN, TEXT * k, long, mut widths)
+        let tall = lines.len().to_f64() * 20.0 * k
+        let shown = std.f64.min(tall, MOST_BODY * k)
+        c.most_scroll = tall - shown
+        c.scroll = if c.view.busy { c.most_scroll } else { std.f64.min(c.scroll, c.most_scroll) }
+        let voice = if c.view.busy && !c.view.now.is_empty() { QUIET } else { PROSE }
+        let _ = put_lines(mut words, lines, Word { text: "", color: rgb(voice), clip: row_area(0.0, y, WIDE * k, shown), ..look.clone() }, y - c.scroll, 20.0 * k, rgb(WHITE))
+        y += shown + 10.0 * k
+    }
+    if !c.view.now.is_empty() {
+        words.push(Word { text: cut_text(c.view.now, PLAIN, SMALL * k, long, mut widths), base: base_in(y, 15.0 * k, SMALL * k), ..small.clone() })
+        y += 27.0 * k
+    }
+    let lit: Vec<(Area, Color)> = []
+    for i in 0..c.view.replies.len() {
+        let mine = c.picked is .Some(p) && p == i
+        let (style, ink) = if mine { (BOLD, 0x0a0a0au32) } else { (PLAIN, BRIGHT) }
+        let lines = wrap([Run { text: c.view.replies[i].clone() }], style, TEXT * k, 280.0 * k, mut widths)
+        let tall = (12.0 + 17.0 * lines.len().to_f64()) * k
+        let row = row_area(7.0 * k, y, 316.0 * k, tall)
+        hits.push((.Reply(i), row))
+        if mine { lit.push((row, rgb(RED))) } else if c.picked is .None && c.hot == Hot.Reply(i) { lit.push((row, rgb(0x2a2a30))) }
+        words.push(Word { text: "${i + 1}", style, base: base_in(y + 6.0 * k, 17.0 * k, TEXT * k), color: rgb(if mine { ink } else { DIM }), ..look.clone() })
+        let _ = put_lines(mut words, lines, Word { text: "", style, x: 35.0 * k, color: rgb(ink), ..look.clone() }, y + 6.0 * k, 17.0 * k, rgb(ink))
+        y += tall
+    }
+    if !c.view.replies.is_empty() { y += 4.0 * k }
+    let line_y = y
+    if c.answerable() {
+        if c.mic { hits.push((.Mic, row_area(289.0 * k, y + k, 40.0 * k, 36.0 * k))) }
+        hits.push((.Field, row_area(0.0, y + k, WIDE * k, 36.0 * k)))
+        y += 37.0 * k
+    }
+    let b = new_canvas(wide, std.f64.round(y + k).to_i32())
+    let (w, h) = (b.w.to_f64(), b.h.to_f64())
+    // Lit from above: lighter at the top, with a bright upper edge.
+    draw_box(mut b, 0.0, 0.0, w, h, ROUND * k, 0.0, rgb(0x1e1d20), rgb(0x121214))
+    for l in lit { draw_box(mut b, l.0.x.to_f64(), l.0.y.to_f64(), l.0.w.to_f64(), l.0.h.to_f64(), 7.0 * k, 0.0, l.1, l.1) }
+    if c.answerable() { draw_box(mut b, 0.0, std.f64.round(line_y), w, std.f64.max(1.0, std.f64.round(k)), 0.0, 0.0, rgb(0x2c2c31), rgb(0x2c2c31)); draw_field(mut c, mut b, line_y + k, mut words, mut widths) }
+    let from = P { x: (41.0 * k) + title_w, y: 19.3 * k }
+    draw_shape(mut b, [from, P { x: from.x + 3.5 * k, y: from.y + 3.5 * k }, P { x: from.x + 7.0 * k, y: from.y }], 1.2 * k, rgb(DIM))
+    for t in words { draw_text(mut b, t.text, t.style, t.size, t.x, t.base, t.clip, t.color) }
+    draw_box(mut b, 0.0, 0.0, w, h, ROUND * k, k, Color { a: 0.44, ..rgb(0xffd6dc) }, Color { a: 0.15, ..rgb(WHITE) })
+    c.base = move b
+    c.hits = move hits
+}
+
+/// The text field: what you typed, or else what you can do with it.
+fn draw_field(mut c: Card, mut b: Canvas, y: f64, mut words: Vec<Word>, mut widths: Widths) needs { Native } {
+    let k = c.scale
+    let (size, most) = (TEXT * k, if c.mic { 272.0 * k } else { 300.0 * k })
+    let look = Word { text: "", style: PLAIN, size, x: field_x(c), base: base_in(y, 36.0 * k, size), color: rgb(BRIGHT), clip: row_area(field_x(c) - 1.0, y, most + 2.0, 36.0 * k) }
+    let x = field_x(c) + caret_at(mut c.field, size, most)
+    if c.field.text.is_empty() {
+        let hint = if c.note.is_empty() { c.view.prompt.clone() } else { c.note.clone() }
+        words.push(Word { text: cut_text(hint, PLAIN, size, most, mut widths), color: rgb(if c.held { RED } else { DIM }), ..look })
+    } else {
+        let (from, to) = chosen(c.field)
+        let left = field_x(c) - c.field.shift
+        if from != to {
+            let (a, z) = (left + Native.text_width(c.field.text[0..from], PLAIN, size.to_f32()).to_f64(), left + Native.text_width(c.field.text[0..to], PLAIN, size.to_f32()).to_f64())
+            let (a, z) = (std.f64.max(a, field_x(c)), std.f64.min(z, field_x(c) + most))
+            draw_box(mut b, a, y + 9.0 * k, z - a, 18.0 * k, 0.0, 0.0, rgb(RED).faded(0.5), rgb(RED).faded(0.5))
+        }
+        words.push(Word { text: c.field.text.clone(), x: left, ..look })
+    }
+    if c.field.on {
+        if c.caret { draw_box(mut b, std.f64.round(x), y + 9.0 * k, std.f64.max(1.0, std.f64.round(1.2 * k)), 18.0 * k, 0.0, 0.0, rgb(RED), rgb(RED)) }
+        Native.caret(c.hwnd, x.to_i32(), (y + 9.0 * k).to_i32())
+    }
+}
+
+/// The drop beats while the AI works.
+fn draw_drop(c: Card, now: f64, mut to: Canvas, at: Area) {
+    let k = c.scale
+    let bright = if c.view.busy { 0.64 + 0.36 * std.f64.cos((now - c.born) * std.f64.TAU / 1.7) } else { 1.0 }
+    draw_shape(mut to, drop_shape(15.0 * k - at.x.to_f64(), 14.0 * k - at.y.to_f64(), 9.0 * k, 12.0 * k), 0.0, rgb(RED).faded(bright))
+}
+
+/// The microphone, whose glow follows the voice. `mic` is where it is on the card.
+fn draw_mic(c: Card, mut to: Canvas, mic: Area, at: Area) {
+    let k = c.scale
+    let mid = mic.moved(0 - at.x, 0 - at.y).middle()
+    if c.held { let r = 15.0 * k * c.glow; draw_box(mut to, mid.x - r, mid.y - r, 2.0 * r, 2.0 * r, r, 0.0, rgb(RED).faded(c.shine), rgb(RED).faded(c.shine)) }
+    let color = rgb(if c.held { RED } else if c.hot == Hot.Mic { WHITE } else { DIM })
+    let o = P { x: mid.x - 6.0 * k, y: mid.y - 7.5 * k }
+    let head = arc(P { x: o.x + 6.0 * k, y: o.y + 3.0 * k }, 2.3 * k, 2.3 * k, 0.0 - std.f64.PI, 0.0)
+    for p in arc(P { x: o.x + 6.0 * k, y: o.y + 7.2 * k }, 2.3 * k, 2.3 * k, 0.0, std.f64.PI) { head.push(p) }
+    if c.held { draw_shape(mut to, head, 0.0, color) }
+    head.push(head[0])
+    draw_shape(mut to, head, 1.3 * k, color)
+    draw_shape(mut to, arc(P { x: o.x + 6.0 * k, y: o.y + 6.8 * k }, 4.8 * k, 4.8 * k, 0.0, std.f64.PI), 1.3 * k, color)
+    draw_shape(mut to, [P { x: o.x + 6.0 * k, y: o.y + 11.6 * k }, P { x: o.x + 6.0 * k, y: o.y + 14.3 * k }], 1.3 * k, color)
+    draw_shape(mut to, [P { x: o.x + 3.4 * k, y: o.y + 14.3 * k }, P { x: o.x + 8.6 * k, y: o.y + 14.3 * k }], 1.3 * k, color)
+}
+
+fn mic_area(c: Card) -> Area {
+    for h in c.hits { if h.0 == Hot.Mic { return h.1 } }
+    Area {}
+}
+
+/// All of the card as it looks now.
+fn whole_card(c: Card, now: f64) -> Canvas {
+    let all = Canvas { px: c.base.px.clone(), w: c.base.w, h: c.base.h }
+    draw_drop(c, now, mut all, Area {})
+    let mic = mic_area(c)
+    if !mic.empty() { draw_mic(c, mut all, mic, Area {}) }
+    all
+}
+
+/// Makes a picture smaller around one of its points, for when a card comes out of its mark.
+fn shrunk(from: Canvas, size: f64, ox: f64, oy: f64) -> Canvas needs { std.tasks.Tasks } {
+    let to = new_canvas(from.w, from.h)
+    let (w, h) = (from.w, from.h)
+    let (cx, cy, by) = ((w.to_f64() * ox).to_f32(), (h.to_f64() * oy).to_f32(), (1.0 / size).to_f32())
+    let part = to.px.view_of_mut()
+    std.tasks.par_for_chunks_mut(mut part, w.to_u64()) { v, mut row =>
+        let sy = cy + (v.to_f32() + 0.5 - cy) * by - 0.5
+        let y0 = std.f32.floor(sy)
+        for u in 0..row.len() {
+            let sx = cx + (u.to_f32() + 0.5 - cx) * by - 0.5
+            let x0 = std.f32.floor(sx)
+            let sum: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+            for j in 0..2i32 { for i in 0..2i32 {
+                let (x, y) = (x0.to_i32() + i, y0.to_i32() + j)
+                if x < 0 || y < 0 || x >= w || y >= h { continue }
+                let part = (if i == 0 { 1.0 - sx + x0 } else { sx - x0 }) * (if j == 0 { 1.0 - sy + y0 } else { sy - y0 })
+                let c = from.px[(y * w + x).to_u64()]
+                for n in 0..4u32 { sum[n.to_u64()] += (c >> n * 8 & 255).to_f32() * part }
+            } }
+            row[u] = (sum[3] + 0.5).to_u32() << 24 | (sum[2] + 0.5).to_u32() << 16 | (sum[1] + 0.5).to_u32() << 8 | (sum[0] + 0.5).to_u32()
+        }
+    }
+    to
+}
+
+// ---------------------------------------------------------------- where it goes
+
+fn free_of(b: Area, taken: Vec<Area>) -> bool {
+    for t in taken { if t.meets(b) { return false } }
+    true
+}
+
+/// Next to the mark: right of it, or else left, below or above, where it covers neither the mark nor another card.
+fn place_for(c: Card, w: i32, h: i32, taken: Vec<Area>) -> Area {
+    let k = c.scale
+    let (gap, edge) = ((14.0 * k).to_i32(), (8.0 * k).to_i32())
+    let (s, m) = (c.space, c.mark.along(c.by))
+    let y = std.num.clamp(m.middle().y.to_i32() - (22.0 * k).to_i32(), s.y + edge, std.num.max(s.y + edge, s.bottom() - h - edge))
+    let x = std.num.clamp(m.middle().x.to_i32() - w / 2, s.x + edge, std.num.max(s.x + edge, s.right() - w - edge))
+    // It stays where it is while it can.
+    let stay = Area { w, h, ..c.at }
+    if !c.at.empty() && c.by == c.placed && s.holds(stay) && !stay.meets(m) && free_of(stay, taken) { return stay }
+    let around = [Area { x: m.right() + gap, y, w, h }, Area { x: m.x - gap - w, y, w, h }, Area { x, y: m.bottom() + gap, w, h }, Area { x, y: m.y - gap - h, w, h }]
+    // Beside other cards when there's no room next to the mark, the nearest place first.
+    let beside: Vec<Area> = []
+    for o in taken { for b in [Area { x: o.right() + gap, y, w, h }, Area { x: o.x - gap - w, y, w, h }, Area { x, y: o.bottom() + gap, w, h }, Area { x, y: o.y - gap - h, w, h }] { if !b.meets(m) { beside.push(b) } } }
+    beside.sort_by_key { b => (b.middle().minus(m.middle()).length() * 16.0).to_i64() }
+    // It leaves room to grow when it has to choose.
+    for tall in [(340.0 * k).to_i32(), 0] {
+        for b in around { if s.holds(b) && free_of(Area { h: std.num.max(h, tall), ..b }, taken) { return b } }
+        for b in beside { if s.holds(b) && free_of(Area { h: std.num.max(h, tall), ..b }, taken) { return b } }
+    }
+    for b in around { if s.holds(b) { return b } }
+    // The mark fills the screen.
+    Area { x: s.right() - w - edge, y, w, h }
+}
+
+/// Follows the window under the mark, also to another screen.
+fn move_card(mut c: Card, by: By) needs { Native } {
+    if by == c.by { return }
+    c.by = by
+    let mid = c.mark.along(by).middle()
+    let (space, scale) = screen_at(mid.x.to_i32(), mid.y.to_i32())
+    c.space = space
+    if scale != c.scale { c.scale = scale; c.stale = true }
+}
+
+fn leave_card(mut c: Card, now: f64) needs { Native } {
+    if !c.open() { return }
+    c.held = false
+    give_back(mut c)
+    c.left = now
+}
+
+fn close_card(c: Card) needs { Native } { Native.close(c.hwnd); Native.close(c.shade) }
+
+/// Draws what's new on a card. `taken` is what it shouldn't cover. Returns whether it needs the next frame too.
+fn card_frame(mut c: Card, taken: Vec<Area>, mut widths: Widths, loud: f64, now: f64) -> bool needs { Native, std.tasks.Tasks } {
+    let caret = c.field.on && std.f64.fract((now - c.field.since) / 1.06) < 0.5
+    if caret != c.caret { c.caret = caret; c.stale = true }
+    let (redrawn, w, h) = (c.stale, c.base.w, c.base.h)
+    if redrawn { draw_card(mut c, mut widths) }
+    let resized = c.base.w != w || c.base.h != h
+    let moved = resized || c.by != c.placed
+    if moved { c.at = place_for(c, c.base.w, c.base.h, taken); c.placed = c.by }
+    let reach = std.f64.round(REACH * c.scale)
+    let dark = c.at.grown(reach.to_i32())
+    if resized {
+        let s = draw_shade(dark.w, dark.h, reach, c.scale)
+        let _ = Native.room(c.shade, dark.w, dark.h)
+        Native.draw(c.shade, s.px, s.w.to_u64(), Area { w: s.w, h: s.h })
+    }
+    let whole = Area { w: c.at.w, h: c.at.h }
+    let fresh = Area {}
+    let size = if c.grown { 1.0 } else { std.f64.min(1.0, (now - c.born) / GROW) }
+    if size < 1.0 {
+        // It comes out of the mark.
+        let m = c.mark.along(c.by)
+        let left = 1.0 - size
+        let ox = if c.at.x >= m.right() { 0.0 } else if c.at.right() <= m.x { 1.0 } else { 0.5 }
+        let oy = if c.at.y >= m.bottom() { 0.0 } else if c.at.bottom() <= m.y { 1.0 } else { 0.15 }
+        let s = shrunk(whole_card(c, now), 1.0 - 0.06 * left * left * left, ox, oy)
+        let _ = Native.room(c.hwnd, s.w, s.h)
+        Native.draw(c.hwnd, s.px, s.w.to_u64(), whole)
+        fresh = whole
+    } else if redrawn || !c.grown {
+        let _ = Native.room(c.hwnd, c.base.w, c.base.h)
+        let s = whole_card(c, now)
+        Native.draw(c.hwnd, s.px, s.w.to_u64(), whole)
+        fresh = whole
+        c.grown = true
+    } else {
+        if c.view.busy && now - c.pulse > 0.03 {
+            let at = row_area(13.0 * c.scale, 12.0 * c.scale, 13.0 * c.scale, 16.0 * c.scale)
+            let p = part_of(c.base, at)
+            draw_drop(c, now, mut p, at)
+            Native.draw(c.hwnd, p.px, p.w.to_u64(), at)
+            c.pulse = now
+            fresh = at
+        }
+        let at = mic_area(c)
+        if c.held && !at.empty() {
+            c.glow += (0.7 + 0.45 * loud - c.glow) * 0.25
+            c.shine += (0.2 + 0.35 * loud - c.shine) * 0.25
+            let p = part_of(c.base, at)
+            draw_mic(c, mut p, at, at)
+            Native.draw(c.hwnd, p.px, p.w.to_u64(), at)
+            fresh = fresh.join(at)
+        }
+    }
+    let seen = if c.open() { std.f64.min(1.0, (now - c.born) / FADE) } else { std.f64.max(0.0, 1.0 - (now - c.left) / FADE) }
+    let alpha = (255.0 * seen).to_u32()
+    let faded = alpha != c.alpha
+    if moved || faded { Native.place(c.shade, dark, alpha, Area {}) }
+    if moved || faded || !fresh.empty() { Native.place(c.hwnd, c.at, alpha, if moved || faded { Area {} } else { fresh }) }
+    c.alpha = alpha
+    size < 1.0 || seen < 1.0 || c.held
+}
+
+fn part_of(from: Canvas, at: Area) -> Canvas {
+    let out: Vec<u32> = []
+    for y in at.y..at.bottom() { for x in at.x..at.right() { out.push(from.px[(y * from.w + x).to_u64()]) } }
+    Canvas { px: move out, w: at.w, h: at.h }
+}

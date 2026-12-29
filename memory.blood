@@ -1,0 +1,83 @@
+/// Which conversation you picked for a window. Windows are told apart by their app and title, because one browser window
+/// shows many pages.
+namespace pen
+
+@derive(std.Json) struct Choice { app: str = "", title: str = "", session: str = "" }
+
+const MOST_CHOICES: u64 = 200
+
+fn remember(mut all: Vec<Choice>, app: str, title: str, session: str) {
+    let name = tidy(title)
+    if name.is_empty() { return }
+    all.retain { c => c.app != app || c.title != name }
+    all.insert(0, Choice { app: app.clone(), title: name, session: session.clone() }) catch { std.NotFound => {} }
+    if all.len() > MOST_CHOICES { all.truncate(MOST_CHOICES) }
+}
+
+/// The conversation for this window: the one picked for the same title, or else for titles that only differ in numbers, or
+/// else for the same site or project. Those last two only count if every choice there was the same, because otherwise
+/// they say nothing.
+fn recall_talk(all: Vec<Choice>, app: str, title: str) -> str {
+    let name = tidy(title)
+    if name.is_empty() { return "" }
+    for c in all { if c.app == app && c.title == name { return c.session.clone() } }
+    for how in 0..2u64 {
+        let mine = if how == 0 { without_numbers(name) } else { place_of(name) }
+        if mine.is_empty() { continue }
+        let found = ""
+        for c in all {
+            if c.app != app || mine != (if how == 0 { without_numbers(c.title) } else { place_of(c.title) }) { continue }
+            if !found.is_empty() && found != c.session { return "" }
+            found = c.session.clone()
+        }
+        if !found.is_empty() { return found }
+    }
+    ""
+}
+
+fn is_digit(b: u8) -> bool { b >= 48 && b <= 57 }
+
+/// "Page 12" and "Page 7" are both "Page #".
+fn without_numbers(title: str) -> str {
+    let out = ""
+    let last = false
+    for c in title.chars() {
+        let number = c >= 48 && c <= 57
+        if !number { std.text.push_scalar(mut out, c) } else if !last { out.push("#") }
+        last = number
+    }
+    out
+}
+
+/// Without what changes by itself: unread counts, unsaved marks, and what Edge adds.
+fn tidy(title: str) -> str {
+    let t = std.text.replace(title, "\u{200b}", "").trim()
+    if t.starts_with("(") {
+        let i: u64 = 1
+        while i < t.len() && is_digit(t.byte(i)) { i += 1 }
+        let count = i > 1
+        if i < t.len() && t.byte(i) == 43 { i += 1 }
+        if count && i < t.len() && t.byte(i) == 41 { t = t[i + 1..].trim() }
+    }
+    for sign in ["●", "•", "*"] { if t.starts_with(sign) { t = t[sign.len()..].trim() } }
+    let edge = " - Microsoft Edge"
+    if !t.ends_with(edge) { return t }
+    let page = t[0..t.len() - edge.len()].clone()
+    let dash = std.text.rfind(page, " - ") ?? page.len()
+    if dash < page.len() {
+        let who = page[dash + 3..].clone()
+        let named = who == "Personal" || who == "Work" || who == "Guest" || who == "InPrivate" || who == "[InPrivate]" || (who.starts_with("Profile ") && std.text.skip_bytes(who, 8, { b => is_digit(b) }) == who.len())
+        if named { page = page[0..dash].clone() }
+    }
+    let more = std.text.rfind(page, " and ") ?? page.len()
+    if more < page.len() && (page.ends_with(" more pages") || page.ends_with(" more page")) && is_digit(page.byte(more + 5)) { page = page[0..more].clone() }
+    "$page$edge"
+}
+
+/// "Region map 13 - Sandbox - Google Chrome" is in "Sandbox - Google Chrome". Nothing if there's only a page and an app.
+fn place_of(title: str) -> str {
+    let t = title.clone()
+    for sign in ["–", "—", "|", "·"] { t = std.text.replace(t, " $sign ", " - ") }
+    let parts = t.split(" - ")
+    if parts.len() < 3 { "" } else { std.text.join(parts.slice(1, parts.len()), " - ") }
+}

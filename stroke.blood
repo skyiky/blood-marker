@@ -1,0 +1,344 @@
+/// What the hand drew, and the line that becomes of it.
+namespace pen
+
+/// The distance between two points of a line, in pixels.
+const STEP: f64 = 1.5
+/// How many waves around a ring describe its shape, and the numbers needed for that.
+const WAVES: u64 = 4
+const TERMS: u64 = 2 + 2 * WAVES
+const COLS: u64 = TERMS + 2
+
+/// One round spot of ink. Neighbors are joined, so a list of them is a line.
+@derive(Copy) struct Dab {
+    x: f32, y: f32, r: f32
+    /// 0 is deep, 1 is bright.
+    tone: f32
+    /// 1 is fresh, 0 is dry.
+    wet: f32
+    /// How far along the line it is, in pixels.
+    at: f32
+}
+
+struct Stroke {
+    scale: f64 = 1.0
+    /// Points at equal distances, whatever the speed of the hand, and when it was there.
+    even: Vec<P> = []
+    times: Vec<f64> = []
+    last: P = P {}
+    /// When the pointer last moved.
+    moved: f64 = 0.0
+    /// The line as drawn, its final shape, and how wide it is.
+    from: Vec<P> = []
+    to: Vec<P> = []
+    width: Vec<f64> = []
+    /// The length of its last piece.
+    tail: f64 = 0.0
+    /// The hand went all the way round something.
+    closed: bool = false
+}
+
+fn Stroke.length(s: Stroke) -> f64 { s.even.len().to_f64() * STEP }
+
+fn add_point(mut s: Stroke, p: P, time: f64) {
+    if s.even.is_empty() {
+        s.even.push(p)
+        s.times.push(time)
+        s.last = p
+        s.moved = time
+        return
+    }
+    let from = s.last
+    let far = p.minus(from).length()
+    // A resting hand trembles.
+    if far < 1.4 { return }
+    let at = s.even[s.even.len() - 1]
+    loop {
+        let left = p.minus(at).length()
+        if left < STEP { break }
+        at = at.toward(p, STEP / left)
+        s.even.push(at)
+        s.times.push(s.moved + (time - s.moved) * std.f64.clamp(at.minus(from).length() / far, 0.0, 1.0))
+    }
+    s.last = p
+    s.moved = time
+}
+
+fn raw_line(s: Stroke) -> Vec<P> {
+    let raw = s.even.clone()
+    raw.push(s.last)
+    raw
+}
+
+// ---------------------------------------------------------------- while drawing
+
+/// The line so far. It ends exactly at the pointer and settles behind it. `loud` is the voice, from 0 to 1.
+fn live_line(s: Stroke, now: f64, loud: f64) -> Vec<Dab> {
+    let raw = raw_line(s)
+    let line = smooth(raw, 9.0 * s.scale, corners(raw, s.scale))
+    let w = widths(s, line.len())
+    let long = line.len().to_f64() * STEP
+    let last = s.times.len() - 1
+    let wet = std.Vec.from_fn(line.len(), { i => std.f64.exp(0.0 - (now - s.times[std.num.min(i, last)]) / 0.9) })
+    ink_line(line, w, wet, Reach { whole: std.f64.max(long, 420.0 * s.scale), tail: long, live: true, loud }, s.scale)
+}
+
+// ---------------------------------------------------------------- after letting go
+
+/// Works out the line's final shape: a closed ring, a straight line, or a calmer version of what was drawn.
+fn finish_stroke(mut s: Stroke) {
+    let raw = raw_line(s)
+    let turns = corners(raw, s.scale)
+    s.from = smooth(raw, 9.0 * s.scale, turns)
+    s.width = widths(s, s.from.len())
+    s.tail = (turns[turns.len() - 1] - turns[turns.len() - 2]).to_f64() * STEP
+    s.closed = make_ring(mut s, raw)
+    if s.closed { s.tail = s.to.len().to_f64() * STEP; return }
+    let calm = smooth(raw, 15.0 * s.scale, turns)
+    s.to = calm.clone()
+    for c in 1..turns.len() {
+        let (a, b) = (turns[c - 1], turns[c])
+        // Without the trembling.
+        let way: f64 = 0.0
+        for i in a + 1..=b { way += calm[i].minus(calm[i - 1]).length() }
+        if way <= 16.0 * s.scale || raw[b].minus(raw[a]).length() / way <= 0.93 { continue }
+        let bow = bow_of(raw, a, b)
+        for i in a..=b { s.to[i] = calm[i].toward(bow[i - a], 0.9) }
+    }
+}
+
+/// The line on its way from how it was drawn (0) to its final shape (1).
+fn settled_line(s: Stroke, u: f64, wet: f64) -> Vec<Dab> {
+    let line = std.Vec.from_fn(s.to.len(), { i => s.from[i].toward(s.to[i], u) })
+    ink_line(line, s.width, std.Vec.filled<f64>(line.len(), wet), Reach { whole: 0.0, tail: s.tail, live: false, loud: 0.0 }, s.scale)
+}
+
+// ---------------------------------------------------------------- shapes
+
+/// How much a neighbor `j` points away counts, for a curve this smooth.
+fn weight(j: u64, s: f64) -> f64 {
+    let d = j.to_f64()
+    let x = d * d / (s * s)
+    std.f64.exp(0.0 - x / 2.0) * (1.5 - x / 2.0)
+}
+
+/// A Gaussian that keeps curves their size, and gets narrower towards the ends and corners so those stay put.
+fn smooth(p: Vec<P>, sigma: f64, turns: Vec<u64>) -> Vec<P> {
+    let full = sigma / STEP
+    // Most points are far from an end, and share these.
+    let shared = std.Vec.from_fn(std.f64.ceil(full * 2.5).to_u64() + 1, { j => weight(j, full) })
+    let out = Vec.with_capacity<P>(p.len())
+    let next: u64 = 0
+    for i in 0..p.len() {
+        while next < turns.len() - 1 && turns[next] < i { next += 1 }
+        let near = turns[next] - i
+        if next > 0 { near = std.num.min(near, i - turns[next - 1]) }
+        let s = std.f64.min(full, near.to_f64() / 2.5)
+        if s < 0.4 { out.push(p[i]); continue }
+        let reach = std.num.min(std.f64.ceil(s * 2.5).to_u64(), near)
+        let first = if s == full { shared[0] } else { weight(0, s) }
+        let (x, y, all) = (p[i].x * first, p[i].y * first, first)
+        for j in 1..=reach {
+            let g = if s == full { shared[j] } else { weight(j, s) }
+            let (a, b) = (p[i - j], p[i + j])
+            x += (a.x + b.x) * g
+            y += (a.y + b.y) * g
+            all += 2.0 * g
+        }
+        out.push(P { x: x / all, y: y / all })
+    }
+    out
+}
+
+/// Where the line turns sharply, such as at the tip of an arrow. Always has both ends.
+fn corners(p: Vec<P>, scale: f64) -> Vec<u64> {
+    let w = std.num.max(3u64, (7.0 * scale / STEP).to_u64())
+    let found: Vec<u64> = [0]
+    let best: f64 = 0.0
+    let at: Option<u64> = .None
+    for i in w..std.num.max(w, p.len().saturating_sub(w)) {
+        let (a, b) = (p[i].minus(p[i - w]), p[i + w].minus(p[i]))
+        let turn = std.f64.abs(std.f64.atan2(a.x * b.y - a.y * b.x, a.x * b.x + a.y * b.y))
+        if turn > 1.25 && turn > best { best = turn; at = .Some(i) }
+        if at is .Some(k) && (i - k > w || i == p.len() - w - 1) { found.push(k); at = .None; best = 0.0 }
+    }
+    found.push(p.len() - 1)
+    found
+}
+
+/// A nearly straight piece as one gentle bow between its ends.
+fn bow_of(p: Vec<P>, a: u64, b: u64) -> Vec<P> {
+    let n = b - a + 1
+    let (c1, c2, c12): (f64, f64, f64) = (0.0, 0.0, 0.0)
+    let (r1, r2) = (P {}, P {})
+    for i in 0..n {
+        let u = i.to_f64() / (n - 1).to_f64()
+        let f = u * (1.0 - u)
+        let g = f * (2.0 * u - 1.0)
+        let off = p[a + i].minus(p[a].toward(p[b], u))
+        c1 += f * f
+        c2 += g * g
+        c12 += f * g
+        r1 = r1.plus(off.times(f))
+        r2 = r2.plus(off.times(g))
+    }
+    let det = c1 * c2 - c12 * c12
+    let k1 = if det < 0.000000001 { P {} } else { r1.times(c2).minus(r2.times(c12)).times(1.0 / det) }
+    let k2 = if det < 0.000000001 { P {} } else { r2.times(c1).minus(r1.times(c12)).times(1.0 / det) }
+    std.Vec.from_fn(n, { i =>
+        let u = i.to_f64() / (n - 1).to_f64()
+        let f = u * (1.0 - u)
+        p[a].toward(p[b], u).plus(k1.times(f)).plus(k2.times(f * (2.0 * u - 1.0)))
+    })
+}
+
+/// The same angle, at most half a turn away from 0.
+fn half_turn(a: f64) -> f64 { a - std.f64.TAU * std.f64.round(a / std.f64.TAU) }
+
+fn waves_at(a: f64, middle: f64) -> [f64; 10] {
+    let f = [1.0, (a - middle) / std.f64.PI, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    for h in 1..=WAVES {
+        let (sin, cos) = std.f64.sin_cos(h.to_f64() * a)
+        f[2 * h] = cos
+        f[2 * h + 1] = sin
+    }
+    f
+}
+
+/// The angle around the middle at every point, if the hand went round something once or twice without turning back.
+/// Wide shapes are squeezed so that they count as round.
+fn turns_around(p: Vec<P>, scale: f64) -> Option<Vec<f64>> {
+    if p.len().to_f64() * STEP < 40.0 * scale { return .None }
+    let (low, high) = (p[0], p[0])
+    for q in p {
+        low = P { x: std.f64.min(low.x, q.x), y: std.f64.min(low.y, q.y) }
+        high = P { x: std.f64.max(high.x, q.x), y: std.f64.max(high.y, q.y) }
+    }
+    let mid = low.toward(high, 0.5)
+    let (sx, sy) = (std.f64.max(1.0, (high.x - low.x) / 2.0), std.f64.max(1.0, (high.y - low.y) / 2.0))
+    if std.f64.min(sx, sy) < 5.0 * scale { return .None }
+    let turn = Vec.with_capacity<f64>(p.len())
+    for q in p {
+        let at = P { x: (q.x - mid.x) / sx, y: (q.y - mid.y) / sy }
+        if at.length() < 0.3 { return .None }
+        let a = std.f64.atan2(at.y, at.x)
+        turn.push(if turn.is_empty() { a } else { let last = turn[turn.len() - 1]; last + half_turn(a - last) })
+    }
+    let whole = turn[turn.len() - 1] - turn[0]
+    if std.f64.abs(whole) < 1.6 * std.f64.PI || std.f64.abs(whole) > 5.5 * std.f64.PI { return .None }
+    let sign = std.f64.signum(whole)
+    let (back, most): (f64, f64) = (0.0, 0.0)
+    for a in turn {
+        let on = (a - turn[0]) * sign
+        most = std.f64.max(most, on)
+        back = std.f64.max(back, most - on)
+    }
+    if back > 0.5 { .None } else { .Some(move turn) }
+}
+
+/// If the hand went round something, makes it a clean ring whose ends pass each other, as with a real pen.
+fn make_ring(mut s: Stroke, p: Vec<P>) -> bool {
+    let .Some(turn) = turns_around(p, s.scale) else { return false }
+    let n = p.len()
+    let whole = turn[n - 1] - turn[0]
+    // Smooth the angle, then describe the ring by a few waves around it and a slow drift.
+    let flat = smooth(turn.map({ a => P { x: a, y: 0.0 } }), n.to_f64() * STEP * 0.05, [0, n - 1])
+    let middle = (turn[0] + turn[n - 1]) / 2.0
+    let m = std.Vec.filled<f64>(TERMS * COLS, 0.0)
+    for i in 0..n {
+        let f = waves_at(flat[i].x, middle)
+        for r in 0..TERMS {
+            for c in 0..TERMS { m[r * COLS + c] += f[r] * f[c] }
+            m[r * COLS + TERMS] += f[r] * p[i].x
+            m[r * COLS + TERMS + 1] += f[r] * p[i].y
+        }
+    }
+    let many = n.to_f64()
+    m[COLS + 1] += many * 0.05
+    for h in 2..=WAVES { for j in 0..2u64 { m[(2 * h + j) * (COLS + 1)] += many * 0.012 * (h * h).to_f64() } }
+    solve(mut m)
+    // Close a ring that was left open, and let its ends overlap a little.
+    let missing = std.f64.max(0.0, std.f64.TAU + 0.3 - std.f64.abs(whole)) / 2.0 * std.f64.signum(whole)
+    let more = std.f64.ceil(std.f64.abs(missing) / std.f64.abs(whole) * many).to_u64()
+    let (from, to, width): (Vec<P>, Vec<P>, Vec<f64>) = ([], [], [])
+    for i in 0..n + 2 * more {
+        let k = std.num.min(i.saturating_sub(more), n - 1)
+        let extra = if i < more { 0.0 - (more - i).to_f64() * missing / more.to_f64() } else if i >= n + more { (i - n - more + 1).to_f64() * missing / more.to_f64() } else { 0.0 }
+        let f = waves_at(flat[k].x + extra, middle)
+        let at = P {}
+        for r in 0..TERMS { at = P { x: at.x + f[r] * m[r * COLS + TERMS], y: at.y + f[r] * m[r * COLS + TERMS + 1] } }
+        from.push(s.from[k])
+        to.push(at)
+        width.push(s.width[k])
+    }
+    s.from = move from
+    s.to = move to
+    s.width = move width
+    true
+}
+
+/// Solves the equations in the rows of `m`. The answers end up in its last two columns.
+fn solve(mut m: Vec<f64>) {
+    for c in 0..TERMS {
+        let best = c
+        for r in c + 1..TERMS { if std.f64.abs(m[r * COLS + c]) > std.f64.abs(m[best * COLS + c]) { best = r } }
+        for k in 0..COLS { m.swap(c * COLS + k, best * COLS + k) }
+        let d = m[c * COLS + c]
+        for k in c..COLS { m[c * COLS + k] /= d }
+        for r in 0..TERMS {
+            let q = m[r * COLS + c]
+            if r != c && q != 0.0 { for k in c..COLS { m[r * COLS + k] -= q * m[c * COLS + k] } }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- ink
+
+/// A fast hand leaves less ink. One number per point, 1 is normal.
+fn widths(s: Stroke, n: u64) -> Vec<f64> {
+    let reach = std.num.max(4u64, (16.0 * s.scale / STEP).to_u64())
+    let last = s.times.len() - 1
+    let calm: f64 = -1.0
+    let out = Vec.with_capacity<f64>(n)
+    for i in 0..n {
+        let a = i.saturating_sub(reach)
+        let b = std.num.min(last, std.num.max(a + 1, i))
+        // In points per millisecond.
+        let speed = if b <= a { 0.0 } else { (b - a).to_f64() * STEP / s.scale / std.f64.max(0.0001, s.times[b] - s.times[a]) / 1000.0 }
+        let v = 1.2 - 0.42 * ease((speed - 0.1) / 2.3)
+        calm = if calm < 0.0 { v } else { calm + (v - calm) * 0.04 }
+        out.push(calm * (1.0 + 0.05 * std.f64.sin(i.to_f64() * STEP / s.scale / 23.0)))
+    }
+    out
+}
+
+/// How far the ink goes: from deep to bright in `whole` pixels, or over the whole line if that's 0, and thinner in the last
+/// piece, `tail` pixels long.
+@derive(Copy) struct Reach { whole: f64, tail: f64, live: bool, loud: f64 }
+
+fn ink_line(line: Vec<P>, w: Vec<f64>, wet: Vec<f64>, to: Reach, scale: f64) -> Vec<Dab> {
+    let n = line.len()
+    let at: Vec<f64> = [0.0]
+    for i in 1..n { at.push(at[i - 1] + line[i].minus(line[i - 1]).length()) }
+    let all = std.f64.max(1.0, at[n - 1])
+    let span = if to.whole > 0.0 { to.whole } else { all }
+    let (soft, lead) = (std.f64.min(30.0 * scale, to.tail * 0.5), std.f64.min(16.0 * scale, all * 0.2))
+    let out = Vec.with_capacity<Dab>(n / 2 + 2)
+    let i: u64 = 0
+    while i < n {
+        let end = all - at[i]
+        let r = 2.75 * scale * w[i]
+        // A nib held at an angle draws thick one way and thin the other.
+        let way = line[std.num.min(n - 1, i + 4)].minus(line[i.saturating_sub(4)])
+        if way.length() > 0.01 { r *= 1.0 - 0.24 * std.f64.cos(2.0 * std.f64.atan2(way.y, way.x) + 1.2) }
+        r *= 0.5 + 0.5 * ease(at[i] / lead)
+        r *= if to.live { 0.86 + 0.14 * ease(end / soft) } else { 0.3 + 0.7 * ease(end / soft) }
+        // The drop at the tip swells with the voice.
+        if to.live { r += to.loud * 2.4 * scale * std.f64.exp(0.0 - end * end / (64.0 * scale * scale)) }
+        out.push(Dab { x: line[i].x.to_f32(), y: line[i].y.to_f32(), r: std.f64.max(r, 0.7).to_f32(), tone: std.f64.min(1.0, at[i] / span).to_f32(), wet: wet[i].to_f32(), at: at[i].to_f32() })
+        i += if i + 2 < n || i == n - 1 { 2 } else { 1 }
+    }
+    out
+}
+
+/// Starts and stops gently.
+fn ease(x: f64) -> f64 { let u = std.f64.clamp(x, 0.0, 1.0); u * u * (3.0 - 2.0 * u) }

@@ -1,0 +1,67 @@
+namespace pen
+
+test "replies come off the end of an answer" {
+    let a = read_answer("It's the region.\nReplies: Fix it | Show me the code | Leave it")
+    assert a.text == "It's the region."
+    assert a.replies == ["Fix it", "Show me the code", "Leave it"]
+    let b = read_answer("**Done.**\n\n**Replies:** `Undo` | \"Thanks.\"\n")
+    assert b.text == "**Done.**" && b.replies.len() == 2 && b.replies[1] == "Thanks"
+}
+
+test "half a line of replies stays hidden" {
+    assert read_answer("Yes.\nRepl").text == "Yes."
+    assert read_answer("Yes.\nRe").text == "Yes.\nRe"
+    assert read_answer("Replies: A | B").text == ""
+    assert read_answer("Replies: A | B").replies.len() == 2
+    assert read_answer("No replies here").text == "No replies here"
+}
+
+test "tools in a few words" {
+    assert doing_of("read", "{\"path\":\"D:\\\\source\\\\orders.json\",\"limit\":5}") == "reading orders.json"
+    assert doing_of("edit", "") == "editing"
+    assert doing_of("shell", "{}") == "running a command"
+    assert doing_of("", "") == "thinking"
+}
+
+test "permission is asked for and given" {
+    let n = permission_need(PermissionInfo { id: "p", action: "edit", resources: ["a.txt"], save: ["*"] }, 0.0)
+    let v = need_view(n, "")
+    assert v.text == "**Allow edit?**\na.txt" && v.replies.len() == 3 && v.prompt.is_empty()
+    answer_need(mut n, "Always allow", .Some(1))
+    assert n.body == "{\"decision\":\"always\"}"
+}
+
+test "questions are answered one by one" {
+    let f = (std.json.decode<FormEvent>("{\"data\":{\"form\":{\"id\":\"f\",\"fields\":[{\"key\":\"color\",\"type\":\"string\",\"title\":\"Which?\",\"options\":[{\"label\":\"Red\",\"value\":\"red\"}]},{\"key\":\"name\",\"type\":\"string\",\"title\":\"Name?\",\"custom\":false,\"options\":[]}]}}}") catch { std.json.Bad { .. } => FormEvent {} }).data.form
+    let n = form_need(f, 0.0)
+    assert need_view(n, "").replies == ["Red"] && !need_view(n, "").prompt.is_empty()
+    answer_need(mut n, "Red", .Some(0))
+    assert n.body.is_empty() && need_view(n, "").text == "Name?"
+    answer_need(mut n, "My \"pen\"", .None)
+    assert n.body == "{\"answer\":{\"color\":\"red\",\"name\":\"My \\\"pen\\\"\"}}"
+}
+
+test "formatting becomes runs" {
+    let r = runs_of(plain_lines("# Title\n\n- one **bold** and `code`\n```\nx\n```\n[a link](http://x)"))
+    let all = ""
+    for x in r { all.push(if x.strong { "<${x.text}>" } else { x.text }) }
+    assert all == "Title\n· one <bold> and <code>\nx\na link"
+}
+
+test "text in the field can be edited" {
+    provide { Native } {
+        let f = Field { on: true }
+        put_text(mut f, "one two")
+        field_key(mut f, KEY_LEFT, true, true)
+        put_text(mut f, "three")
+        assert f.text == "one three"
+        field_key(mut f, KEY_BACK, true, false)
+        assert f.text == "one "
+        field_key(mut f, KEY_Z, true, false)
+        assert f.text == "one three"
+        field_key(mut f, KEY_HOME, false, false)
+        put_text(mut f, "é")
+        field_key(mut f, KEY_BACK, false, false)
+        assert f.text == "one three" && f.at == 0
+    }
+}

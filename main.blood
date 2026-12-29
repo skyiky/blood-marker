@@ -1,0 +1,81 @@
+/// Starts the pen: its settings, its button and its icon.
+namespace pen
+
+const FONTS: str = "OpenMono\nCascadia Mono\nConsolas"
+const NAMES: str = "PAUSE 19,CAPSLOCK 20,SPACE 32,PAGEUP 33,PAGEDOWN 34,END 35,HOME 36,INSERT 45,DELETE 46,APPS 93,NUMLOCK 144,SCROLL 145"
+
+/// The button from the settings: 1 for back and 2 for forward, or else a key.
+struct Button { mouse: u32 = 0, key: u32 = 0, wrong: str = "" }
+
+/// Understands forward, back, F1 to F24, letters, digits and a few names of keys.
+fn button_of(name: str) -> Button {
+    let n = std.text.ascii_lower_str(name.trim())
+    if n == "forward" { return Button { mouse: 2 } }
+    if n == "back" { return Button { mouse: 1 } }
+    if n.len() == 1 && is_digit(n.byte(0)) { return Button { key: n.byte(0).to_u32() } }
+    if n.len() == 1 && n.byte(0) >= 97 && n.byte(0) <= 122 { return Button { key: n.byte(0).to_u32() - 32 } }
+    let f = if n.starts_with("f") { std.text.parse_u64(n[1..]) ?? 0 } else { 0 }
+    if f >= 1 && f <= 24 { return Button { key: 0x6f + f.to_u32() } }
+    for k in NAMES.split(",") {
+        let part = k.split(" ")
+        if std.text.ascii_lower_str(part[0]) == n { return Button { key: (std.text.parse_u64(part[1]) ?? 0).to_u32() } }
+    }
+    Button { mouse: 2, wrong: "There's no button or key called \"$name\", so the pen uses the forward button." }
+}
+
+fn chosen_button(home: str) -> str needs { std.sys.Fs } {
+    let path = "$home\\settings.txt"
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => { std.sys.Fs.write_atomic(path, std.bytes.of_str("button = forward\n")) catch { std.sys.IoError { .. } => {} }; "" }
+        std.Malformed => ""
+    }
+    for line in text.lines() { let part = line.split("="); if part.len() == 2 && part[0].trim() == "button" && !part[1].trim().is_empty() { return part[1].trim() } }
+    "forward"
+}
+
+/// A drop of blood for the tray.
+fn tray_icon() -> Canvas {
+    let c = new_canvas(64, 64)
+    draw_shape(mut c, drop_shape(10.0, 3.0, 44.0, 58.0), 0.0, rgb(RED))
+    c
+}
+
+/// The pen as it starts, with the programs it uses. `user` is your own folder.
+fn new_app(home: str, user: str, data: str) -> App needs { World } {
+    let a = App { home: home.clone(), folder: user.clone(), hex: "$data\\hex\\bin\\hex.com", colors: tones() }
+    std.sys.Fs.make_dir_all("$home\\marks") catch { std.sys.IoError { .. } => {} }
+    let own = "$user\\.opencode\\bin\\opencode.exe"
+    if std.sys.Fs.exists(own) catch { std.sys.IoError { .. } => false } { a.opencode = own }
+    a.hex_there = std.sys.Fs.exists(a.hex) catch { std.sys.IoError { .. } => false }
+    let picks = std.sys.Fs.read_text(memory_path(a)) catch { std.sys.IoError { .. } => "[]", std.Malformed => "[]" }
+    a.memory = std.json.decode<Vec<Choice>>(picks) catch { std.json.Bad { .. } => [] }
+    let _ = Native.type_start(std.bytes.of_str(FONTS))
+    clear_home(a)
+    // The microphone that's chosen in Hex.
+    if a.hex_there { let line = "${a.hex}\nsettings\nget\nmicrophone"; run(mut a, .Microphone, line, 0, "", "") }
+    a
+}
+
+fn run_pen(home: str, user: str, data: str) needs { World } {
+    if Native.begin(std.bytes.of_str("BloodPen")) == 0 { return }
+    let a = new_app(home, user, data)
+    Native.crashes(std.bytes.of_str("$home\\log.txt"))
+    let name = chosen_button(home)
+    let b = button_of(name)
+    if Native.watch(b.mouse, b.key) == 0 { b.wrong = "Another app uses $name, so the pen doesn't work. Choose another button in settings.txt." }
+    let icon = tray_icon()
+    Native.tray(icon.px, icon.w.to_u32(), std.bytes.of_str(b.wrong))
+    Native.tray_ticks(0, Native.login(0))
+    while !a.done { go(mut a) }
+    Native.unwatch()
+    Native.tray_end()
+    clear_home(a)
+}
+
+pub fn main() -> u8 needs { std.sys.Env } {
+    let user = std.sys.Env.var("USERPROFILE") ?? "C:\\"
+    let home = "${std.sys.Env.var("LOCALAPPDATA") ?? user}\\BloodPen"
+    let data = std.sys.Env.var("APPDATA") ?? user
+    provide { Native, std.sys.SystemFs, std.sys.Random.Live, std.tasks.PoolTasks } { run_pen(home, user, data) }
+    0
+}

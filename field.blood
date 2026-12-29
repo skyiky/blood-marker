@@ -1,0 +1,141 @@
+/// The text field on a card: one line, with a caret, a selection, the clipboard and undo.
+namespace pen
+
+struct Field {
+    text: str = ""
+    /// The caret and the other end of the selection, in bytes.
+    at: u64 = 0
+    from: u64 = 0
+    /// How many pixels of the text are scrolled out on the left.
+    shift: f64 = 0.0
+    /// It has the keyboard.
+    on: bool = false
+    /// The mouse button is down in it, and when and where it last went down.
+    pressed: bool = false
+    click: f64 = 0.0
+    click_x: f64 = 0.0
+    /// When the caret last moved, because it's visible right after that.
+    since: f64 = 0.0
+    /// The text and caret before each change.
+    before: Vec<(str, u64)> = []
+}
+
+const KEY_BACK: u32 = 0x08
+const KEY_ENTER: u32 = 0x0D
+const KEY_ESC: u32 = 0x1B
+const KEY_END: u32 = 0x23
+const KEY_HOME: u32 = 0x24
+const KEY_LEFT: u32 = 0x25
+const KEY_RIGHT: u32 = 0x27
+const KEY_DELETE: u32 = 0x2E
+const KEY_A: u32 = 0x41
+const KEY_C: u32 = 0x43
+const KEY_V: u32 = 0x56
+const KEY_X: u32 = 0x58
+const KEY_Z: u32 = 0x5A
+
+fn letter_after(text: str, at: u64) -> u64 {
+    let i = std.num.min(at + 1, text.len())
+    while !text.is_char_boundary(i) { i += 1 }
+    i
+}
+fn letter_before(text: str, at: u64) -> u64 { if at == 0 { 0 } else { text.floor_char_boundary(at - 1) } }
+
+fn word_after(text: str, at: u64) -> u64 {
+    let i = at
+    while i < text.len() && text.byte(i) != 32 { i += 1 }
+    while i < text.len() && text.byte(i) == 32 { i += 1 }
+    i
+}
+fn word_before(text: str, at: u64) -> u64 {
+    let i = at
+    while i > 0 && text.byte(i - 1) == 32 { i -= 1 }
+    while i > 0 && text.byte(i - 1) != 32 { i -= 1 }
+    i
+}
+
+fn chosen(f: Field) -> (u64, u64) { (std.num.min(f.at, f.from), std.num.max(f.at, f.from)) }
+
+/// Puts text in place of what's selected.
+fn put_text(mut f: Field, text: str) {
+    let (a, b) = chosen(f)
+    f.before.push((f.text.clone(), f.at))
+    if f.before.len() > 200 { f.before.drop_front(1) }
+    f.text = "${f.text[0..a]}$text${f.text[b..]}"
+    f.at = a + text.len()
+    f.from = f.at
+}
+
+fn clear_field(mut f: Field) { f = Field { on: f.on } }
+
+fn move_caret(mut f: Field, to: u64, keep: bool) { f.at = to; if !keep { f.from = to } }
+
+/// Does what a key does in text. Enter and Esc are up to the card.
+fn field_key(mut f: Field, key: u32, ctrl: bool, shift: bool) needs { Native } {
+    let (a, b) = chosen(f)
+    match key {
+        KEY_LEFT => move_caret(mut f, if a != b && !shift { a } else if ctrl { word_before(f.text, f.at) } else { letter_before(f.text, f.at) }, shift)
+        KEY_RIGHT => move_caret(mut f, if a != b && !shift { b } else if ctrl { word_after(f.text, f.at) } else { letter_after(f.text, f.at) }, shift)
+        KEY_HOME => move_caret(mut f, 0, shift)
+        KEY_END => move_caret(mut f, f.text.len(), shift)
+        KEY_BACK => { if a == b { f.from = if ctrl { word_before(f.text, f.at) } else { letter_before(f.text, f.at) } }; if f.at != f.from { put_text(mut f, "") } }
+        KEY_DELETE => { if a == b { f.from = if ctrl { word_after(f.text, f.at) } else { letter_after(f.text, f.at) } }; if f.at != f.from { put_text(mut f, "") } }
+        _ => {}
+    }
+    if !ctrl { return }
+    match key {
+        KEY_A => { f.from = 0; f.at = f.text.len() }
+        KEY_C | KEY_X => if a != b { Native.copy(std.bytes.of_str(f.text[a..b])); if key == KEY_X { put_text(mut f, "") } }
+        KEY_V => {
+            let buf = std.Vec.filled<u8>(16384, 0)
+            let n = Native.paste(mut buf)
+            let text = std.text.from_utf8_lossy(buf.view_of()[0..n])
+            if n > 0 { put_text(mut f, std.text.replace(std.text.replace(text, "\r", ""), "\n", " ")) }
+        }
+        KEY_Z => if !f.before.is_empty() {
+            let last = f.before.len() - 1
+            f.text = f.before[last].0.clone()
+            f.at = f.before[last].1
+            f.from = f.at
+            f.before.truncate(last)
+        }
+        _ => {}
+    }
+}
+
+/// The place in the text that's nearest to this many pixels from its beginning.
+fn place_at(text: str, x: f64, size: f64) -> u64 needs { Native } {
+    let (at, was): (u64, f64) = (0, 0.0)
+    while at < text.len() {
+        let next = letter_after(text, at)
+        let wide = Native.text_width(text[0..next], PLAIN, size.to_f32()).to_f64()
+        if x < (was + wide) / 2.0 { return at }
+        at = next
+        was = wide
+    }
+    at
+}
+
+/// The mouse button went down in the field. A double click takes the whole word.
+fn field_down(mut f: Field, x: f64, size: f64, shift: bool, now: f64) needs { Native } {
+    let to = place_at(f.text, x + f.shift, size)
+    let again = now - f.click < 0.45 && std.f64.abs(f.click_x - x) < 6.0
+    move_caret(mut f, to, shift)
+    if again && !f.text.is_empty() {
+        f.from = word_before(f.text, letter_after(f.text, to))
+        f.at = f.from + std.text.trim_end(f.text[f.from..word_after(f.text, f.from)]).len()
+    }
+    f.click = if again { 0.0 } else { now }
+    f.click_x = x
+    f.pressed = !again
+    f.since = now
+}
+
+/// Scrolls so that the caret is in view. Returns where that is, in pixels from the field's edge.
+fn caret_at(mut f: Field, size: f64, most: f64) -> f64 needs { Native } {
+    let x = Native.text_width(f.text[0..f.at], PLAIN, size.to_f32()).to_f64()
+    let all = Native.text_width(f.text, PLAIN, size.to_f32()).to_f64()
+    f.shift = std.f64.clamp(f.shift, 0.0, std.f64.max(0.0, all - most))
+    f.shift = std.f64.clamp(f.shift, std.f64.max(0.0, x - most), x)
+    x - f.shift
+}

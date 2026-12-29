@@ -1,0 +1,173 @@
+/// Draws shapes and text into a picture. Everything is placed to a fraction of a pixel.
+namespace pen
+
+struct Canvas { px: Vec<u32> = [], w: i32 = 0, h: i32 = 0 }
+
+/// The style of text: bold and italic can be added up.
+const PLAIN: u32 = 0
+const BOLD: u32 = 1
+const ITALIC: u32 = 2
+
+@derive(Copy) struct Color { r: f32 = 0.0, g: f32 = 0.0, b: f32 = 0.0, a: f32 = 1.0 }
+
+fn rgb(c: u32) -> Color { Color { r: (c >> 16 & 255).to_f32(), g: (c >> 8 & 255).to_f32(), b: (c & 255).to_f32() } }
+fn Color.faded(c: Color, a: f64) -> Color { Color { a: c.a * a.to_f32(), ..c } }
+fn between(a: Color, b: Color, u: f32) -> Color { Color { r: a.r + (b.r - a.r) * u, g: a.g + (b.g - a.g) * u, b: a.b + (b.b - a.b) * u, a: a.a + (b.a - a.a) * u } }
+
+fn new_canvas(w: i32, h: i32) -> Canvas { Canvas { px: std.Vec.filled<u32>((w * h).to_u64(), 0), w, h } }
+
+/// A pixel with a color over it that covers this much of it.
+fn over(was: u32, c: Color, cover: f32) -> u32 {
+    let a = c.a * cover
+    if a < 0.002 { return was }
+    let keep = 1.0 - a
+    let r = (c.r * a + (was >> 16 & 255).to_f32() * keep + 0.5).to_u32()
+    let g = (c.g * a + (was >> 8 & 255).to_f32() * keep + 0.5).to_u32()
+    let b = (c.b * a + (was & 255).to_f32() * keep + 0.5).to_u32()
+    let all = (255.0 * a + (was >> 24).to_f32() * keep + 0.5).to_u32()
+    all << 24 | r << 16 | g << 8 | b
+}
+
+/// The pixels something covers.
+fn touched(to: Canvas, x0: f64, y0: f64, x1: f64, y1: f64) -> Area {
+    area_of(std.f64.floor(x0).to_i32(), std.f64.floor(y0).to_i32(), std.f64.ceil(x1).to_i32(), std.f64.ceil(y1).to_i32()).cut(Area { w: to.w, h: to.h })
+}
+
+/// How far a pixel is outside of a rounded box, or inside of it if that's below zero.
+fn box_edge(px: f32, py: f32, x: f32, y: f32, w: f32, h: f32, round: f32) -> f32 {
+    let qx = std.f32.abs(px - x - w / 2.0) - w / 2.0 + round
+    let qy = std.f32.abs(py - y - h / 2.0) - h / 2.0 + round
+    let (ox, oy) = (std.f32.max(qx, 0.0), std.f32.max(qy, 0.0))
+    std.f32.sqrt(ox * ox + oy * oy) + std.f32.min(std.f32.max(qx, qy), 0.0) - round
+}
+
+/// Fills a rounded box, or only its rim if `rim` isn't 0. The color goes from `top` to `bottom`.
+fn draw_box(mut to: Canvas, x: f64, y: f64, w: f64, h: f64, round: f64, rim: f64, top: Color, bottom: Color) {
+    let a = touched(to, x, y, x + w, y + h)
+    let (fx, fy, fw, fh, fr, line) = (x.to_f32(), y.to_f32(), w.to_f32(), h.to_f32(), round.to_f32(), rim.to_f32())
+    // Between the corners, all of a row looks the same.
+    let (from, till) = (std.num.max(a.x, std.f64.ceil(x + round).to_i32() + 1), std.num.min(a.right(), std.f64.floor(x + w - round).to_i32() - 1))
+    for v in a.y..a.bottom() {
+        let py = v.to_f32() + 0.5
+        let c = between(top, bottom, unit((py - fy) / fh))
+        let row = (v * to.w).to_u64()
+        let d = std.f32.abs(py - fy - fh / 2.0) - fh / 2.0
+        let mid = unit(0.5 - d) - if line > 0.0 { unit(0.5 - d - line) } else { 0.0 }
+        let u = a.x
+        while u < a.right() {
+            if u == from && till > from {
+                if mid * c.a > 0.998 { let full = over(0, c, 1.0); for i in row + from.to_u64()..row + till.to_u64() { to.px[i] = full } }
+                else if mid > 0.0 { for i in row + from.to_u64()..row + till.to_u64() { to.px[i] = over(to.px[i], c, mid) } }
+                u = till
+                continue
+            }
+            let e = box_edge(u.to_f32() + 0.5, py, fx, fy, fw, fh, fr)
+            let cover = unit(0.5 - e) - if line > 0.0 { unit(0.5 - e - line) } else { 0.0 }
+            if cover > 0.0 { let i = row + u.to_u64(); to.px[i] = over(to.px[i], c, cover) }
+            u += 1
+        }
+    }
+}
+/// How far a pixel is from the piece between two points.
+fn piece_far(p: P, a: P, b: P) -> f64 {
+    let (way, to) = (b.minus(a), p.minus(a))
+    let len = way.x * way.x + way.y * way.y
+    let t = if len < 0.000001 { 0.0 } else { std.f64.clamp((to.x * way.x + to.y * way.y) / len, 0.0, 1.0) }
+    to.minus(way.times(t)).length()
+}
+
+/// Draws a line through these points, or fills the shape they go around if `wide` is 0.
+fn draw_shape(mut to: Canvas, points: Vec<P>, wide: f64, color: Color) {
+    let (low, high) = (points[0], points[0])
+    for p in points { low = P { x: std.f64.min(low.x, p.x), y: std.f64.min(low.y, p.y) }; high = P { x: std.f64.max(high.x, p.x), y: std.f64.max(high.y, p.y) } }
+    let n = points.len()
+    let a = touched(to, low.x - wide - 1.0, low.y - wide - 1.0, high.x + wide + 1.0, high.y + wide + 1.0)
+    for v in a.y..a.bottom() { for u in a.x..a.right() {
+        let p = P { x: u.to_f64() + 0.5, y: v.to_f64() + 0.5 }
+        let (far, inside): (f64, bool) = (1000.0, false)
+        for i in 0..n {
+            if wide > 0.0 && i == 0 { continue }
+            let (s, e) = (points[if i == 0 { n - 1 } else { i - 1 }], points[i])
+            far = std.f64.min(far, piece_far(p, s, e))
+            if (s.y > p.y) != (e.y > p.y) && p.x < (e.x - s.x) * (p.y - s.y) / (e.y - s.y) + s.x { inside = !inside }
+        }
+        let cover = if wide > 0.0 { 0.5 + wide / 2.0 - far } else if inside { 0.5 + far } else { 0.5 - far }
+        let i = (v * to.w + u).to_u64()
+        if cover > 0.0 { to.px[i] = over(to.px[i], color, unit(cover.to_f32())) }
+    } }
+}
+
+/// Points along part of an ellipse.
+fn arc(mid: P, rx: f64, ry: f64, from: f64, to: f64) -> Vec<P> { std.Vec.from_fn(17, { i => let a = from + (to - from) * i.to_f64() / 16.0; P { x: mid.x + rx * std.f64.cos(a), y: mid.y + ry * std.f64.sin(a) } }) }
+
+fn bend(a: P, b: P, c: P, d: P, u: f64) -> P { let v = 1.0 - u; a.times(v * v * v).plus(b.times(3.0 * v * v * u)).plus(c.times(3.0 * v * u * u)).plus(d.times(u * u * u)) }
+
+/// A drop of blood in a box.
+fn drop_shape(x: f64, y: f64, w: f64, h: f64) -> Vec<P> {
+    let out: Vec<P> = []
+    let top = P { x: 5.0, y: 0.0 }
+    for i in 0..12u64 { out.push(bend(top, P { x: 6.4, y: 3.2 }, P { x: 10.0, y: 5.6 }, P { x: 10.0, y: 9.2 }, i.to_f64() / 12.0)) }
+    for p in arc(P { x: 5.0, y: 9.2 }, 5.0, 4.8, 0.0, std.f64.PI) { out.push(p) }
+    for i in 1..12u64 { out.push(bend(P { x: 0.0, y: 9.2 }, P { x: 0.0, y: 5.6 }, P { x: 3.6, y: 3.2 }, top, i.to_f64() / 12.0)) }
+    out.map({ p => P { x: x + p.x * w / 10.0, y: y + p.y * h / 14.0 } })
+}
+
+/// Draws a line of text that stands on `base`. Nothing outside of `clip` changes.
+fn draw_text(mut to: Canvas, text: str, style: u32, size: f64, x: f64, base: f64, clip: Area, color: Color) needs { Native } {
+    if text.is_empty() { return }
+    let (left, up) = (std.f64.floor(x).to_i32() - 2, std.f64.ceil(size * 1.2).to_i32())
+    let line = std.f64.floor(base).to_i32()
+    let w = std.num.min(to.w - left, Native.text_width(text, style, size.to_f32()).to_i32() + 8)
+    let h = up + std.f64.ceil(size * 0.5).to_i32()
+    if w <= 0 { return }
+    let mask = std.Vec.filled<u8>((w * h).to_u64(), 0)
+    Native.text(text, style, size.to_f32(), (x - left.to_f64()).to_f32(), (base - line.to_f64()).to_f32() + up.to_f32(), mut mask, w.to_u32())
+    let a = Area { x: left, y: line - up, w, h }.cut(clip).cut(Area { w: to.w, h: to.h })
+    for v in a.y..a.bottom() { for u in a.x..a.right() {
+        let got = mask[((v - line + up) * w + u - left).to_u64()]
+        if got == 0 { continue }
+        // Light letters on a dark ground look thinner than they are.
+        let m = got.to_f32() / 255.0
+        let i = (v * to.w + u).to_u64()
+        to.px[i] = over(to.px[i], color, m + 0.35 * m * (1.0 - m))
+    } }
+}
+
+// ---------------------------------------------------------------- shadows
+
+/// How much of a blurred edge covers each pixel of a row, for a bar from `from` to `to`.
+fn soft_bar(n: i32, from: f64, to: f64, blur: f64) -> Vec<f32> {
+    let k = 1.0 / (blur * std.f64.sqrt(2.0))
+    std.Vec.from_fn(n.to_u64(), { i => let x = i.to_f64() + 0.5; (0.5 * (std.f64.erf((to - x) * k) - std.f64.erf((from - x) * k))).to_f32() })
+}
+
+/// What lifts a card off the page: a close shadow, a wide one, and a faint red glow for dark pages, where shadows don't
+/// show. The card itself is `reach` pixels away from the edges.
+fn draw_shade(w: i32, h: i32, reach: f64, scale: f64) -> Canvas needs { std.tasks.Tasks } {
+    let to = new_canvas(w, h)
+    let (right, bottom) = (w.to_f64() - reach, h.to_f64() - reach)
+    let (glow_x, glow_y) = (soft_bar(w, reach, right, 15.0 * scale), soft_bar(h, reach, bottom, 15.0 * scale))
+    let (wide_x, wide_y) = (soft_bar(w, reach, right, 14.5 * scale), soft_bar(h, reach + 16.0 * scale, bottom + 16.0 * scale, 14.5 * scale))
+    let near = 1.0 / (3.3 * scale * std.f64.sqrt(2.0)).to_f32()
+    let (fx, fw, fy, fh, fr) = (reach.to_f32(), (right - reach).to_f32(), (reach + 3.0 * scale).to_f32(), (bottom - reach).to_f32(), (ROUND * scale).to_f32())
+    let (inner_l, inner_r, inner_t, inner_b) = ((reach + 14.0 * scale).to_u64(), (right - 14.0 * scale).to_u64(), (reach + 14.0 * scale).to_u64(), (bottom - 14.0 * scale).to_u64())
+    let part = to.px.view_of_mut()
+    std.tasks.par_for_chunks_mut(mut part, w.to_u64()) { y, mut row =>
+        for x in 0..row.len() {
+            // The card hides this.
+            if x > inner_l && x < inner_r && y > inner_t && y < inner_b { row[x] = 0xdc000000; continue }
+            let d = box_edge(x.to_f32() + 0.5, y.to_f32() + 0.5, fx, fy, fw, fh, fr) * near
+            let close = 0.5 * soft_step(d)
+            let px = over(0, rgb(0xdc1f3a), 0.34 * glow_x[x] * glow_y[y])
+            px = over(px, Color {}, 0.62 * wide_x[x] * wide_y[y])
+            row[x] = over(px, Color {}, close)
+        }
+    }
+    to
+}
+
+/// 1 well inside of a blurred edge and 0 well outside.
+fn soft_step(d: f32) -> f32 {
+    let u = unit(0.5 - d * 0.28)
+    u * u * (3.0 - 2.0 * u)
+}

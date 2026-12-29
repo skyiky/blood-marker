@@ -1,0 +1,129 @@
+/// What the C files do for Blood. Windows are plain `u64` values, and 0 is none.
+namespace pen
+
+extern service Native {
+    fn begin(name: [u8]) -> u32 = "pen_begin"
+    fn crashes(path: [u8]) = "pen_crashes"
+    fn now() -> f64 = "pen_now"
+    fn wait(ms: u32) = "pen_wait"
+    fn frame() = "pen_frame"
+    fn next(mut e: Event) -> u32 = "pen_next"
+
+    fn window(solid: u32, below: u64) -> u64 = "pen_window"
+    fn close(hwnd: u64) = "pen_close"
+    fn room(hwnd: u64, w: i32, h: i32) -> u32 = "pen_room"
+    fn draw(hwnd: u64, px: [u32], stride: u64, part: Area) = "pen_draw"
+    fn place(hwnd: u64, at: Area, alpha: u32, fresh: Area) = "pen_place"
+    fn focus(hwnd: u64, on: u32) -> u64 = "pen_focus"
+    fn front(hwnd: u64) = "pen_front"
+    fn caret(hwnd: u64, x: i32, y: i32) = "pen_caret"
+    fn cursor(shape: u32) = "pen_cursor"
+
+    fn window_at(x: i32, y: i32) -> u64 = "pen_window_at"
+    fn bounds(hwnd: u64, mut out: Area) -> u32 = "pen_bounds"
+    fn title(hwnd: u64, mut out: [u8]) -> u64 = "pen_title"
+    fn program(hwnd: u64, mut out: [u8]) -> u64 = "pen_program"
+    fn desktop(mut out: Area) = "pen_desktop"
+    fn screen(x: i32, y: i32, mut all: Area, mut work: Area) -> u32 = "pen_screen"
+    fn hotkey(key: u32, on: u32) -> u32 = "pen_hotkey"
+    fn animations() -> u32 = "pen_animations"
+    fn copy(text: [u8]) = "pen_copy"
+    fn paste(mut out: [u8]) -> u64 = "pen_paste"
+    fn login(mode: u32) -> u32 = "pen_login"
+    fn tray(px: [u32], size: u32, note: [u8]) = "pen_tray"
+    fn tray_ticks(paused: u32, login: u32) = "pen_tray_ticks"
+    fn tray_end() = "pen_tray_end"
+
+    fn watch(button: u32, key: u32) -> u32 = "pen_watch"
+    fn unwatch() = "pen_unwatch"
+    fn replay() = "pen_replay"
+    fn pause(on: u32) = "pen_pause"
+    fn scrolls(on: u32) = "pen_scrolls"
+
+    fn unseen(hwnd: u64) = "pen_unseen"
+    fn shot(id: u64, hide: [u64], show: u64) = "pen_shot"
+    fn shot_save(id: u64, task: u32, part: Area, ink: [u32], ink_at: Area, most: u32, path: [u8]) = "pen_shot_save"
+    fn shot_drop(id: u64) = "pen_shot_drop"
+    fn shot_only(a: Area) = "pen_shot_only"
+
+    fn voice_start(microphone: [u8]) -> u32 = "pen_voice_start"
+    fn voice_level() -> f32 = "pen_voice_level"
+    fn voice_stop(id: u32) = "pen_voice_stop"
+    fn voice_size(id: u32) -> i64 = "pen_voice_size"
+    fn voice_take(id: u32, mut out: [u8]) = "pen_voice_take"
+
+    fn job_start(args: [u8], listens: u32) -> u32 = "pen_job_start"
+    fn job_drop(id: u32) = "pen_job_drop"
+    fn job_state(id: u32) -> u32 = "pen_job_state"
+    fn job_ready(id: u32, err: u32, whole: u32) -> u64 = "pen_job_ready"
+    fn job_read(id: u32, err: u32, mut out: [u8]) -> u64 = "pen_job_read"
+
+    fn type_start(families: [u8]) -> u32 = "pen_type"
+    fn text_width(text: [u8], style: u32, size: f32) -> f32 = "pen_text_width"
+    fn text(text: [u8], style: u32, size: f32, x: f32, base: f32, mut out: [u8], w: u32) = "pen_text"
+}
+
+/// Everything the pen uses outside of itself.
+bundle World = { Native, std.sys.Fs, std.sys.Random, std.tasks.Tasks }
+
+@repr(C) @derive(Copy) struct Event { kind: u32 = 0, key: u32 = 0, hwnd: u64 = 0, x: i32 = 0, y: i32 = 0, time: f64 = 0.0 }
+
+const EV_PEN_DOWN: u32 = 1
+const EV_PEN_MOVE: u32 = 2
+const EV_PEN_UP: u32 = 3
+/// The mouse moved without the pen knowing, so it may have missed that the button came up.
+const EV_PEN_LOST: u32 = 4
+const EV_SCROLL: u32 = 5
+const EV_MOVE: u32 = 6
+const EV_LEAVE: u32 = 7
+const EV_DOWN: u32 = 8
+const EV_UP: u32 = 9
+const EV_WHEEL: u32 = 10
+const EV_KEY: u32 = 11
+const EV_LETTER: u32 = 12
+const EV_BLUR: u32 = 13
+const EV_HOTKEY: u32 = 14
+const EV_LOCK: u32 = 15
+const EV_MENU: u32 = 16
+const EV_SAVED: u32 = 17
+const EV_HEARD: u32 = 18
+
+const JOB_RUNNING: u32 = 1
+const JOB_DONE: u32 = 2
+
+const FOREVER: u32 = 0xffffffff
+
+fn title_of(hwnd: u64) -> str needs { Native } {
+    let buf = std.Vec.filled<u8>(1024, 0)
+    let n = Native.title(hwnd, mut buf)
+    std.text.from_utf8_lossy(buf.view_of()[0..n])
+}
+
+fn program_of(hwnd: u64) -> str needs { Native } {
+    let buf = std.Vec.filled<u8>(1024, 0)
+    let n = Native.program(hwnd, mut buf)
+    std.text.from_utf8_lossy(buf.view_of()[0..n])
+}
+
+/// Where a window is, or none if it's gone. Also whether it's minimized.
+fn bounds_of_window(hwnd: u64) -> Option<(Area, bool)> needs { Native } {
+    let a = Area {}
+    let how = Native.bounds(hwnd, mut a)
+    if how == 0 { .None } else { .Some((a, how == 2)) }
+}
+
+/// The part of the screen at a point that isn't the taskbar, and how many pixels a point of text size takes there.
+fn screen_at(x: i32, y: i32) -> (Area, f64) needs { Native } {
+    let (all, work) = (Area {}, Area {})
+    let dpi = Native.screen(x, y, mut all, mut work)
+    (work, dpi.to_f64() / 96.0)
+}
+
+/// What a background program printed so far, or only the complete lines of it.
+fn printed(job: u32, err: bool, whole: bool) -> str needs { Native } {
+    let n = Native.job_ready(job, if err { 1 } else { 0 }, if whole { 1 } else { 0 })
+    if n == 0 { return "" }
+    let buf = std.Vec.filled<u8>(n, 0)
+    let got = Native.job_read(job, if err { 1 } else { 0 }, mut buf)
+    std.text.from_utf8_lossy(buf.view_of()[0..got])
+}

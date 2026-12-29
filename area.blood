@@ -1,0 +1,37 @@
+/// Points and boxes, in screen pixels.
+namespace pen
+
+@derive(Copy, Eq) struct P { x: f64 = 0.0, y: f64 = 0.0 }
+
+fn P.plus(a: P, b: P) -> P { P { x: a.x + b.x, y: a.y + b.y } }
+fn P.minus(a: P, b: P) -> P { P { x: a.x - b.x, y: a.y - b.y } }
+fn P.times(a: P, k: f64) -> P { P { x: a.x * k, y: a.y * k } }
+fn P.length(a: P) -> f64 { std.f64.sqrt(a.x * a.x + a.y * a.y) }
+fn P.toward(a: P, b: P, u: f64) -> P { P { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u } }
+
+@repr(C) @derive(Copy, Eq) struct Area { x: i32 = 0, y: i32 = 0, w: i32 = 0, h: i32 = 0 }
+
+/// How far a window has moved.
+@derive(Copy, Eq) struct By { x: i32 = 0, y: i32 = 0 }
+
+fn area_of(left: i32, top: i32, right: i32, bottom: i32) -> Area { Area { x: left, y: top, w: right - left, h: bottom - top } }
+
+fn Area.right(a: Area) -> i32 { a.x + a.w }
+fn Area.bottom(a: Area) -> i32 { a.y + a.h }
+fn Area.empty(a: Area) -> bool { a.w <= 0 || a.h <= 0 }
+fn Area.middle(a: Area) -> P { P { x: a.x.to_f64() + a.w.to_f64() / 2.0, y: a.y.to_f64() + a.h.to_f64() / 2.0 } }
+fn Area.moved(a: Area, x: i32, y: i32) -> Area { Area { x: a.x + x, y: a.y + y, ..a } }
+fn Area.along(a: Area, by: By) -> Area { a.moved(by.x, by.y) }
+fn Area.grown(a: Area, by: i32) -> Area { Area { x: a.x - by, y: a.y - by, w: a.w + 2 * by, h: a.h + 2 * by } }
+/// What both cover.
+fn Area.cut(a: Area, b: Area) -> Area { area_of(std.num.max(a.x, b.x), std.num.max(a.y, b.y), std.num.min(a.right(), b.right()), std.num.min(a.bottom(), b.bottom())) }
+/// The smallest that covers both.
+fn Area.join(a: Area, b: Area) -> Area {
+    if a.empty() { return b }
+    if b.empty() { return a }
+    area_of(std.num.min(a.x, b.x), std.num.min(a.y, b.y), std.num.max(a.right(), b.right()), std.num.max(a.bottom(), b.bottom()))
+}
+fn Area.has(a: Area, x: i32, y: i32) -> bool { x >= a.x && x < a.right() && y >= a.y && y < a.bottom() }
+fn Area.meets(a: Area, b: Area) -> bool { a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom() }
+/// All of `b` is in `a`.
+fn Area.holds(a: Area, b: Area) -> bool { b.x >= a.x && b.right() <= a.right() && b.y >= a.y && b.bottom() <= a.bottom() }

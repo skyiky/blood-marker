@@ -1,0 +1,195 @@
+/// Draws ink and cards into pictures, without a screen or a mouse.
+namespace pen
+
+const S: f64 = 1.5
+
+/// A hand that trembles and speeds up in the middle, reported in whole pixels as a mouse does.
+fn hand(seconds: f64, shake: f64, seed: u64, path: |f64| -> P) -> Stroke {
+    let s = Stroke { scale: S }
+    let r = std.rand.seeded(seed)
+    let (ax, ay, t): (f64, f64, f64) = (0.0, 0.0, 0.0)
+    let (bx, by) = (r.unit() * 6.0, r.unit() * 6.0)
+    while t <= seconds {
+        let u = t / seconds
+        ax += (r.unit() - 0.5) * shake * 0.5 - ax * 0.08
+        ay += (r.unit() - 0.5) * shake * 0.5 - ay * 0.08
+        let p = path(u * 0.7 + 0.3 * ease(u))
+        add_point(mut s, P { x: std.f64.round(p.x + ax + shake * std.f64.sin(u * 21.0 + bx)), y: std.f64.round(p.y + ay + shake * std.f64.sin(u * 17.0 + by)) }, t)
+        t += 0.004
+    }
+    s
+}
+
+fn bulge(x: f64) -> f64 { std.f64.copysign(std.f64.pow(std.f64.abs(x), 0.8), x) }
+
+/// A ring as people draw it: a bit square, and not ending where it began.
+fn ring_at(c: P, w: f64, h: f64, u: f64, turns: f64, start: f64) -> P {
+    let a = start + u * turns * std.f64.TAU
+    P { x: c.x + (w + 10.0 * u) * bulge(std.f64.cos(a)), y: c.y + (h - 7.0 * u) * bulge(std.f64.sin(a)) }
+}
+
+fn along(corners: Vec<P>, u: f64) -> P {
+    let all: f64 = 0.0
+    for i in 1..corners.len() { all += corners[i].minus(corners[i - 1]).length() }
+    let go = u * all
+    for i in 1..corners.len() {
+        let d = corners[i].minus(corners[i - 1]).length()
+        if go <= d { return corners[i - 1].toward(corners[i], go / d) }
+        go -= d
+    }
+    corners[corners.len() - 1]
+}
+
+fn some_marks(y: f64) -> Vec<Stroke> {
+    let arrow: Vec<P> = [P { x: 950.0, y: 210.0 + y }, P { x: 1100.0, y: 170.0 + y }, P { x: 1270.0, y: 176.0 + y }, P { x: 1232.0, y: 150.0 + y }, P { x: 1270.0, y: 176.0 + y }, P { x: 1236.0, y: 206.0 + y }]
+    [
+        hand(0.9, 2.6, 1) { u => ring_at(P { x: 170.0, y: 130.0 + y }, 95.0, 46.0, u, 1.04, -2.2) },
+        hand(0.8, 3.2, 2) { u => ring_at(P { x: 470.0, y: 130.0 + y }, 120.0, 70.0, u, 0.88, -1.7) },
+        hand(1.3, 3.0, 3) { u => ring_at(P { x: 790.0, y: 130.0 + y }, 100.0, 60.0, u, 1.9, -2.6) },
+        hand(0.5, 2.2, 4) { u => P { x: 940.0 + 330.0 * u, y: 80.0 + y + 26.0 * std.f64.sin(u * 3.0) } },
+        hand(1.1, 1.6, 5) { u => along(arrow, u) },
+        hand(1.0, 1.4, 6) { u => P { x: 1340.0 + 200.0 * u, y: 130.0 + y + 42.0 * std.f64.sin(u * 16.0) } }
+    ]
+}
+
+/// Lays a picture over another one.
+fn lay_over(mut to: Canvas, from: Canvas, x: i32, y: i32) {
+    for v in 0..from.h { for u in 0..from.w {
+        if x + u < 0 || y + v < 0 || x + u >= to.w || y + v >= to.h { continue }
+        let c = from.px[(v * from.w + u).to_u64()]
+        let i = ((y + v) * to.w + x + u).to_u64()
+        let (was, keep, sum): (u32, u32, u32) = (to.px[i], 255 - (c >> 24), 0)
+        for n in 0..3u32 { sum = sum | std.num.min(255u32, (c >> n * 8 & 255) + ((was >> n * 8 & 255) * keep + 127) / 255) << n * 8 }
+        to.px[i] = sum | 0xff000000
+    } }
+}
+
+fn stamp(line: Vec<Dab>, mut to: Canvas) needs { std.tasks.Tasks } {
+    let b = bounds_of(line, S)
+    let c = new_canvas(b.w, b.h)
+    paint_ink(line, b, mut c.px, b.w.to_u64(), b.x, b.y, S, tones())
+    lay_over(mut to, c, b.x, b.y)
+}
+
+fn fill(mut to: Canvas, a: Area, c: u32) { for y in a.y..a.bottom() { for x in a.x..a.right() { to.px[(y * to.w + x).to_u64()] = c | 0xff000000 } } }
+
+/// Saves a picture as a plain bitmap.
+fn save_picture(c: Canvas, path: str) needs { std.sys.Fs } {
+    let out: Vec<u8> = []
+    let size = (c.w * c.h * 4).to_u32()
+    out.push_str("BM")
+    for v in [54u32 + size, 0, 54, 40, c.w.to_u32(), (0 - c.h).to_u32(), 0x200001, 0, size, 0, 0, 0, 0] { out.push_u32_le(v) }
+    for p in c.px { out.push_u32_le(p) }
+    std.sys.Fs.write_atomic(path, out) catch { std.sys.IoError { .. } => {} }
+}
+
+/// The same marks as they are drawn and as they settle, on white and on black.
+fn ink_picture() -> Canvas needs { std.tasks.Tasks } {
+    let c = new_canvas(1600, 1080)
+    for half in 0..2i32 {
+        let y = half.to_f64() * 540.0
+        fill(mut c, Area { x: 0, y: half * 540, w: 1600, h: 540 }, if half == 0 { WHITE } else { 0x0a0a0a })
+        for s in some_marks(y) { stamp(live_line(s, s.length() * 0.001 / STEP, 0.4), mut c) }
+        let settled = some_marks(y + 265.0)
+        for s in mut settled { finish_stroke(mut s); stamp(settled_line(s, 1.0, 0.25), mut c) }
+    }
+    c
+}
+
+/// A card over its shadow, somewhere on a picture.
+fn put_card(mut to: Canvas, mut c: Card, x: i32, y: i32) needs { Native, std.tasks.Tasks } {
+    let widths = Widths {}
+    draw_card(mut c, mut widths)
+    let reach = std.f64.round(REACH * c.scale)
+    let r = reach.to_i32()
+    lay_over(mut to, draw_shade(c.base.w + 2 * r, c.base.h + 2 * r, reach, c.scale), x - r, y - r)
+    lay_over(mut to, whole_card(c, c.born), x, y)
+}
+
+fn card_of(v: View) -> Card { Card { title: "Slow services", scale: S, mic: true, view: v.clone(), shine: 0.4, glow: 0.95 } }
+
+/// What a card looks like with an answer, after a silent mark, when choosing a conversation, while listening and typing.
+fn card_picture() -> Canvas needs { Native, std.tasks.Tasks } {
+    let answer = View { remark: "Why is this one so slow?", text: "**orders** runs in West US but its database is in West Europe, so every query crosses the Atlantic. The fix is in `orders.json`.", replies: ["Fix it", "Show me the config", "Leave it"], prompt: "or your own reply" }
+    let silent = View { prompt: "ask about it" }
+    let all = new_canvas(6 * 750, 720)
+    let cards = [card_of(answer), card_of(View { remark: answer.remark.clone(), text: "It's the region.", now: "reading orders.json", busy: true }), card_of(silent), card_of(View { replies: ["Red pen", "Region map", "Blood Bar", "New conversation"] }), card_of(silent), card_of(silent)]
+    cards[0].hot = .Reply(1)
+    cards[4].held = true
+    cards[4].note = "listening, click again to send"
+    cards[5].field = Field { text: "Is it the database? I think so", at: 18, from: 10, on: true }
+    cards[5].caret = true
+    for i in 0..cards.len() {
+        let x = i.to_i32() * 750
+        fill(mut all, Area { x, y: 0, w: 750, h: 720 }, if i % 2 == 0 { WHITE } else { 0x0d0d0e })
+        put_card(mut all, mut cards[i], x + 127, 120)
+    }
+    all
+}
+
+/// How long a frame takes while drawing. A 60 Hz screen leaves 16 ms, and a 144 Hz one 7 ms.
+fn speeds() needs { Native, std.sys.Stdio, std.tasks.Tasks } {
+    let colors = tones()
+    for (name, size) in [("small ring", 100.0f64), ("large ring", 900.0), ("scribble", 0.0)] {
+        let s = Stroke { scale: S }
+        if size > 0.0 { for i in 0..=300u64 { let a = i.to_f64() * 0.0212; add_point(mut s, P { x: 1900.0 + size * std.f64.cos(a), y: 1000.0 + size / 2.0 * std.f64.sin(a) }, i.to_f64() * 0.004) } }
+        else { let a: f64 = 0.0; while s.length() < 20000.0 { add_point(mut s, P { x: 1900.0 + 1200.0 * std.f64.sin(a * 0.9), y: 1000.0 + 700.0 * std.f64.sin(a * 1.31) }, a * 0.2); a += 0.02 + 0.015 * std.f64.sin(a * 9.0) } }
+        let px = std.Vec.filled<u32>(3840 * 2160, 0)
+        let t = Native.now()
+        for n in 0..90u64 {
+            if n == 30 { t = Native.now() }
+            let line = live_line(s, 1.0, 0.3)
+            paint_ink(line, bounds_of(line, S).cut(Area { w: 3840, h: 2160 }), mut px, 3840, 0, 0, S, colors)
+        }
+        let frame = (Native.now() - t) / 60.0 * 1000.0
+        t = Native.now()
+        finish_stroke(mut s)
+        std.sys.Stdio.eprintln("$name, ${s.length().to_u64()} pixels: ${(frame * 100.0).to_u64()} hundredths of a ms per frame, ${((Native.now() - t) * 1000.0).to_u64()} ms to settle")
+    }
+    let widths = Widths {}
+    let c = card_of(View { remark: "Why is this one so slow?", text: "**orders** runs in West US but its database is in West Europe, so every query crosses the Atlantic. The fix is in `orders.json`.", replies: ["Fix it", "Show me the config", "Leave it"], prompt: "or your own reply" })
+    for what in ["first", "again"] {
+        let t = Native.now()
+        draw_card(mut c, mut widths)
+        let u = Native.now()
+        let s = draw_shade(c.base.w + 180, c.base.h + 180, 90.0, S)
+        let v = Native.now()
+        let g = shrunk(whole_card(c, 0.0), 0.97, 0.0, 0.1)
+        std.sys.Stdio.eprintln("card $what: ${((u - t) * 1000000.0).to_u64()} us, shadow ${((v - u) * 1000000.0).to_u64()} us, growing ${((Native.now() - v) * 1000000.0).to_u64()} us, ${s.w + g.w}")
+    }
+}
+/// The picture in the README: a mark on a page, and its card.
+fn example_picture() -> Canvas needs { Native, Try, std.tasks.Tasks } {
+    let c = new_canvas(1173, 591)
+    let (w, h) = (c.w, c.h)
+    Try.paint(mut c.px, w, h, S)
+    let ring = hand(0.9, 2.0, 1) { u => ring_at(P { x: 307.0 * S, y: 244.0 * S }, 52.0 * S, 23.0 * S, u, 1.02, -2.2) }
+    finish_stroke(mut ring)
+    stamp(settled_line(ring, 1.0, 0.5), mut c)
+    let card = card_of(View { remark: "Why is this one so slow?", text: "**orders** runs in West US, but its database is in West Europe. Every query crosses the Atlantic.", replies: ["Move the database", "Show me the config", "Leave it"], prompt: "or your own reply" })
+    put_card(mut c, mut card, 613, 124)
+    let edge = rgb(0xd8d8dc)
+    draw_box(mut c, 0.0, 0.0, w.to_f64(), h.to_f64(), 0.0, 1.5, edge, edge)
+    c
+}
+
+/// Whether the microphone and Hex work: records for four seconds, and says how loud it got and what Hex understood.
+fn microphone(dir: str, data: str) -> str needs { World, std.sys.Stdio } {
+    let _ = Native.begin(std.bytes.of_str("BloodPenTry"))
+    let a = new_app("$dir\\data", dir, data)
+    if !a.hex_there { return "Hex isn't there." }
+    while !a.calls.is_empty() { Native.wait(20); take_answers(mut a, Native.now()) }
+    a.marks.push(Mark { id: 1 })
+    start_voice(mut a)
+    std.sys.Stdio.eprintln("Say something.")
+    let (t0, most) = (Native.now(), 0.0f64)
+    while Native.now() - t0 < 4.0 { Native.wait(10); most = std.f64.max(most, Native.voice_level().to_f64()) }
+    stop_voice(mut a, 1, false)
+    let e = Event {}
+    while a.marks[0].said.is_none() && Native.now() - t0 < 40.0 {
+        Native.wait(20)
+        while Native.next(mut e) != 0 { take_event(mut a, e) }
+        take_answers(mut a, Native.now())
+    }
+    "${if a.microphone.is_empty() { "The microphone that Windows chose" } else { a.microphone.clone() }}, at most ${(most * 100.0).to_u64()} of 100 loud. Hex understood: \"${a.marks[0].said ?? ""}\" ${a.marks[0].why}"
+}

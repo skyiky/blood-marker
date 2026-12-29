@@ -1,0 +1,12 @@
+Package {
+    name: "pen"
+    entry: "pen.main"
+    ffi: Ffi {
+        symbols: ["pen_*", "try_*"]
+        windows: Link {
+            c_sources: ["button.c", "jobs.c", "shot.c", "type.c", "voice.c", "windows.c", "try/try.c"]
+            c_flags: ["-std=c23", "-O2"]
+            libs: ["user32", "gdi32", "shell32", "dwmapi", "imm32", "shcore", "wtsapi32", "winmm", "ole32", "uuid", "windowscodecs", "advapi32"]
+        }
+    }
+}

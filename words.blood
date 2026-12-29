@@ -1,0 +1,136 @@
+/// Text as a card shows it: the little formatting that answers have, in lines that fit.
+namespace pen
+
+/// A piece of text in one style. `strong` is code or bold text, which is brighter.
+struct Run { text: str, bold: bool = false, strong: bool = false }
+
+/// A piece on a line, and where it begins, in pixels.
+struct Bit { text: str, bold: bool, strong: bool, x: f64 }
+
+fn trim_of(text: str, cut: str) -> str { std.text.trim_bytes(text, { b => cut.contains(std.text.from_scalar(b.to_u32())) }) }
+
+/// Leaves only the names of links.
+fn without_links(line: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    loop {
+        let open = line.find_from("[", at) ?? line.len()
+        let mid = line.find_from("](", open) ?? line.len()
+        let end = line.find_from(")", mid) ?? line.len()
+        if end == line.len() || mid == open + 1 || end == mid + 2 || line[open + 1..mid].contains("]") { out.push(line[at..]); break }
+        out.push(line[at..open])
+        out.push(line[open + 1..mid])
+        at = end + 1
+    }
+    out
+}
+
+/// Removes what only makes sense in Markdown, and joins paragraphs.
+fn plain_lines(text: str) -> str {
+    let out = ""
+    for raw in text.trim().lines() {
+        let line = raw.trim()
+        if line.is_empty() || line.starts_with("```") { continue }
+        if line.starts_with("#") {
+            let rest = std.text.trim_bytes(line, { b => b == 35 })
+            if rest.starts_with(" ") { line = rest.trim() }
+        } else if line.starts_with("- ") || line.starts_with("* ") { line = "· ${line[2..]}" }
+        if !out.is_empty() { out.push("\n") }
+        out.push(without_links(line))
+    }
+    out
+}
+
+/// Splits text at its `code` and **bold** parts.
+fn runs_of(text: str) -> Vec<Run> {
+    let out: Vec<Run> = []
+    let (from, at): (u64, u64) = (0, 0)
+    while at < text.len() {
+        let sign = if std.text.matches_at(text, at, "**") { "**" } else if text.byte(at) == 96 { "`" } else { "" }
+        let body = at + sign.len()
+        let end = if sign.is_empty() { text.len() } else { text.find_from(sign, std.num.min(body, text.len())) ?? text.len() }
+        if end == text.len() || end == body || text[body..end].contains("\n") || (sign == "**" && text[body..end].contains("*")) { at += std.num.max(1u64, sign.len()); continue }
+        if from < at { out.push(Run { text: text[from..at].clone() }) }
+        out.push(Run { text: trim_of(text[body..end], "`"), bold: sign == "**", strong: true })
+        at = end + sign.len()
+        from = at
+    }
+    if from < text.len() { out.push(Run { text: text[from..].clone() }) }
+    out
+}
+
+/// How wide a word is. Measuring takes a while, so it's only done once for each.
+struct Widths { known: Map<str, f64> = Map.new<str, f64>() }
+
+fn width_of(mut w: Widths, text: str, style: u32, size: f64) -> f64 needs { Native } {
+    let key = "$style ${(size * 16.0).to_u64()} $text"
+    if w.known.lookup_str(key) is .Some(got) { return got }
+    let wide = Native.text_width(text, style, size.to_f32()).to_f64()
+    if w.known.len() > 4000 { w.known.clear() }
+    w.known.insert(move key, wide)
+    wide
+}
+
+/// Breaks text into lines of at most `most` pixels, between words where that's possible.
+fn wrap(runs: Vec<Run>, style: u32, size: f64, most: f64, mut w: Widths) -> Vec<Vec<Bit>> needs { Native } {
+    let out: Vec<Vec<Bit>> = [[]]
+    let x: f64 = 0.0
+    for r in runs {
+        let look = style | if r.bold { BOLD } else { 0 }
+        let first = true
+        for part in r.text.split("\n") {
+            if !first { out.push([]); x = 0.0 }
+            first = false
+            for word in words_of(part) {
+                let wide = width_of(mut w, std.text.trim_end(word), look, size)
+                if x > 0.0 && x + wide > most { out.push([]); x = 0.0 }
+                if x == 0.0 && word.trim().is_empty() { continue }
+                for piece in pieces_of(word, look, size, most, mut w) {
+                    let all = width_of(mut w, piece, look, size)
+                    if x > 0.0 && x + width_of(mut w, std.text.trim_end(piece), look, size) > most { out.push([]); x = 0.0 }
+                    put_bit(mut out, Bit { text: piece.clone(), bold: r.bold, strong: r.strong, x })
+                    x += all
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Adds a piece to the last line, as part of the one before it if they look the same.
+fn put_bit(mut out: Vec<Vec<Bit>>, move b: Bit) {
+    let i = out.len() - 1
+    let n = out[i].len()
+    if n > 0 && out[i][n - 1].bold == b.bold && out[i][n - 1].strong == b.strong { out[i][n - 1].text.push(b.text) } else { out[i].push(move b) }
+}
+
+/// Words with the spaces after them.
+fn words_of(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for i in 1..std.num.max(1u64, line.len()) { if line.byte(i - 1) == 32 && line.byte(i) != 32 { out.push(line[from..i].clone()); from = i } }
+    if from < line.len() { out.push(line[from..].clone()) }
+    out
+}
+
+/// A word that's longer than a line, such as an address, in pieces that aren't.
+fn pieces_of(word: str, style: u32, size: f64, most: f64, mut w: Widths) -> Vec<str> needs { Native } {
+    if width_of(mut w, std.text.trim_end(word), style, size) <= most { return [word.clone()] }
+    let out: Vec<str> = []
+    let part = ""
+    for c in word.chars() {
+        let more = part.clone()
+        std.text.push_scalar(mut more, c)
+        if !part.is_empty() && Native.text_width(more, style, size.to_f32()).to_f64() > most { out.push(part.clone()); part = std.text.from_scalar(c) } else { part = move more }
+    }
+    out.push(move part)
+    out
+}
+
+/// Text cut off with dots where it's too long for a line.
+fn cut_text(text: str, style: u32, size: f64, most: f64, mut w: Widths) -> str needs { Native } {
+    if width_of(mut w, text, style, size) <= most { return text.clone() }
+    let part = text.clone()
+    while !part.is_empty() && Native.text_width("$part…", style, size.to_f32()).to_f64() > most { part = part[0..part.floor_char_boundary(part.len() - 1)].clone() }
+    "${std.text.trim_end(part)}…"
+}

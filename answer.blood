@@ -1,0 +1,117 @@
+/// Reads what the AI writes and does, and what it needs from you.
+namespace pen
+
+/// An answer without its last line, and the replies that were in that.
+struct Answer { text: str, replies: Vec<str> = [] }
+
+/// Takes the line with replies off the end of an answer. It's hidden while it's still being written, too.
+fn read_answer(all: str) -> Answer {
+    let s = std.text.trim_end(all)
+    let lines = s.split("\n")
+    let line = lines[lines.len() - 1].clone()
+    let last = trim_of(line.trim(), "*_ ")
+    let low = std.text.ascii_lower_str(last)
+    let sign = "replies:"
+    let rest = std.text.trim_end(s[0..s.len() - line.len()])
+    if last.len() >= 3 && sign.starts_with(low) { return Answer { text: rest } }
+    if !low.starts_with(sign) { return Answer { text: s } }
+    let out: Vec<str> = []
+    let offered = last[sign.len()..].clone()
+    for r in offered.split("|") { let one = trim_of(r, " *`\"."); if !one.is_empty() && one.len() <= 90 && out.len() < 4 { out.push(move one) } }
+    Answer { text: rest, replies: move out }
+}
+@derive(std.Json) struct ToolInput { path: str = "", filePath: str = "", file_path: str = "" }
+
+/// The name of the file a tool was given, if any.
+fn file_of(input: str) -> str {
+    let i = std.json.decode<ToolInput>(input) catch { std.json.Bad { .. } => ToolInput {} }
+    let path = if !i.path.is_empty() { i.path.clone() } else if !i.filePath.is_empty() { i.filePath.clone() } else { i.file_path.clone() }
+    let parts = trim_of(std.text.replace(path, "\\", "/"), "/").split("/")
+    parts[parts.len() - 1].clone()
+}
+
+/// What it's doing, in a few words. `input` is what the tool was given, once that's known.
+fn doing_of(tool: str, input: str) -> str {
+    let file = file_of(input)
+    let what = match std.text.ascii_lower_str(tool) {
+        "read" => "reading $file"
+        "edit" | "write" | "patch" | "apply_patch" | "multiedit" => "editing $file"
+        "shell" | "bash" => "running a command"
+        "grep" | "glob" | "list" => "searching"
+        "webfetch" | "websearch" => "looking online"
+        "subagent" | "task" => "asking a helper"
+        "" => "thinking"
+        _ => "using $tool"
+    }
+    std.text.trim_end(what)
+}
+
+// ---------------------------------------------------------------- what OpenCode needs
+
+@derive(std.Json) struct PermissionInfo { id: str = "", sessionID: str = "", action: str = "", resources: Vec<str> = [], save: Vec<str> = [] }
+@derive(std.Json) struct PermissionEvent { data: PermissionInfo = PermissionInfo {} }
+@derive(std.Json) struct PermissionList { data: Vec<PermissionInfo> = [] }
+@derive(std.Json) struct FieldOption { label: str = "", value: str = "" }
+/// A question that depends on an earlier answer has one of these.
+@derive(std.Json) struct FieldWhen { key: str = "" }
+@derive(std.Json) struct FormField { key: str = "", type: str = "", title: str = "", description: str = "", custom: bool = true, options: Vec<FieldOption> = [], when: Vec<FieldWhen> = [] }
+@derive(std.Json) struct FormInfo { id: str = "", sessionID: str = "", fields: Vec<FormField> = [] }
+@derive(std.Json) struct FormData { form: FormInfo = FormInfo {} }
+@derive(std.Json) struct FormEvent { data: FormData = FormData {} }
+@derive(std.Json) struct FormList { data: Vec<FormInfo> = [] }
+
+/// Something OpenCode needs from you before it goes on: permission, or answers to its questions.
+struct Need {
+    id: str = ""
+    session: str = ""
+    /// What permission is asked for, and whether it can be given for good. Questions have `fields` instead.
+    action: str = ""
+    about: Vec<str> = []
+    always: bool = false
+    /// The questions that are left, and the answers so far.
+    fields: Vec<FormField> = []
+    answers: Vec<(str, str)> = []
+    form: bool = false
+    /// When it goes on the card, because OpenCode can be set to allow things by itself.
+    from: f64 = 0.0
+    /// The answer is on its way.
+    body: str = ""
+}
+
+fn permission_need(p: PermissionInfo, now: f64) -> Need { Need { id: p.id.clone(), session: p.sessionID.clone(), action: p.action.clone(), about: p.resources.clone(), always: !p.save.is_empty(), from: now + 0.5 } }
+fn form_need(f: FormInfo, now: f64) -> Need { Need { id: f.id.clone(), session: f.sessionID.clone(), fields: f.fields.clone(), form: true, from: now } }
+
+/// What the card shows for it.
+fn need_view(n: Need, remark: str) -> View {
+    let v = View { remark: remark.clone() }
+    if !n.form {
+        v.text = "**Allow ${n.action}?**\n${std.text.join(n.about, "\n")}"
+        v.replies = if n.always { ["Allow once", "Always allow", "Don't allow"] } else { ["Allow once", "Don't allow"] }
+        return v
+    }
+    if n.fields.is_empty() || n.fields.any({ q => q.type != "string" || !q.when.is_empty() }) { v.text = "OpenCode has a question that doesn't fit here. Answer it there."; return v }
+    let q = n.fields[0]
+    v.text = if q.description.is_empty() { q.title.clone() } else { q.description.clone() }
+    for o in q.options { if v.replies.len() < 9 { v.replies.push(o.label.clone()) } }
+    if q.custom || q.options.is_empty() { v.prompt = "or your own answer" }
+    v
+}
+
+@derive(std.Json) struct Decision { decision: str }
+
+/// Takes a reply. `pick` says which one it was, unless it's your own. Once that's all it needs, `body` is what to send.
+fn answer_need(mut n: Need, reply: str, pick: Option<u64>) {
+    if !n.form {
+        n.body = std.json.encode(Decision { decision: match reply { "Allow once" => "once", "Always allow" => "always", _ => "reject" } })
+        return
+    }
+    if n.fields.is_empty() { return }
+    let value = if pick is .Some(i) && i < n.fields[0].options.len() { n.fields[0].options[i].value.clone() } else { reply.clone() }
+    n.answers.push((n.fields[0].key.clone(), move value))
+    n.fields.drop_front(1)
+    if !n.fields.is_empty() { return }
+    let parts = n.answers.map({ a => "${std.json.encode(a.0.clone())}:${std.json.encode(a.1.clone())}" })
+    n.body = "{\"answer\":{${std.text.join(parts, ",")}}}"
+}
+
+fn need_path(n: Need) -> str { if n.form { "/api/session/${n.session}/form/${n.id}/reply" } else { "/api/session/${n.session}/permission/${n.id}/reply" } }

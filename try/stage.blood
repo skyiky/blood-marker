@@ -1,0 +1,497 @@
+/// Runs whole marks on a page of its own, with an OpenCode and a conversation of its own. It never looks at other windows.
+namespace pen
+
+extern service Try {
+    fn page(small: u32) -> u64 = "try_page"
+    fn close() = "try_close"
+    fn title(text: [u8]) = "try_title"
+    fn top(on: u32) = "try_top"
+    fn side() -> u32 = "try_side"
+    fn typed() -> u32 = "try_typed"
+    fn paint(mut out: [u32], w: i32, h: i32, scale: f64) = "try_paint"
+    fn move_to(x: i32, y: i32) = "try_move"
+    fn click(down: u32) = "try_click"
+    fn forward(down: u32) = "try_forward"
+    fn key(key: u32, down: u32) = "try_key"
+    fn letter(c: u32) = "try_letter"
+    fn pointer(mut out: Area) = "try_pointer"
+    fn front() -> u64 = "try_front"
+    fn touched() -> u32 = "pen_touched"
+    fn memory() -> u64 = "try_memory"
+    fn handles() -> u32 = "try_handles"
+}
+
+bundle Lab = { World, std.sys.Stdio, Try }
+
+const SERVER: str = "http://127.0.0.1:47123"
+
+struct Stage {
+    a: App
+    dir: str
+    page: u64 = 0
+    server: u32 = 0
+    b: Area = Area {}
+    k: f64 = 1.0
+    bad: u64 = 0
+    /// How many pictures of the page were taken.
+    looks: u64 = 0
+    /// Where the pointer should still be, and what stopped the test.
+    pointer: Area = Area {}
+    stopped: str = ""
+}
+
+/// What a hand draws: a ring around a point, or a line to the right of it.
+struct Path { at: P, w: f64, h: f64, turns: f64, start: f64 = -2.2 }
+
+fn path_at(p: Path, u: f64) -> P {
+    let go = u * 0.7 + 0.3 * ease(u)
+    if p.turns == 0.0 { return P { x: p.at.x + p.w * go, y: p.at.y + p.h * std.f64.sin(go * 4.0) } }
+    ring_at(p.at, p.w, p.h, go, p.turns, p.start)
+}
+
+fn Stage.at(s: Stage, x: f64, y: f64) -> P { P { x: s.b.x.to_f64() + x * s.k, y: s.b.y.to_f64() + y * s.k } }
+/// Around "1,840 ms", around "Region", and under "Healthy".
+fn Stage.ring(s: Stage) -> Path { Path { at: s.at(307.0, 244.0), w: 48.0 * s.k, h: 17.0 * s.k, turns: 0.97 } }
+fn Stage.other(s: Stage) -> Path { Path { at: s.at(66.0, 164.0), w: 58.0 * s.k, h: 17.0 * s.k, turns: 1.0, start: -2.0 } }
+fn Stage.line(s: Stage) -> Path { Path { at: s.at(536.0, 256.0), w: 56.0 * s.k, h: 3.0 * s.k, turns: 0.0 } }
+fn Stage.speech(s: Stage, name: str) -> str { "${s.dir}\\$name.wav" }
+
+// ---------------------------------------------------------------- what the tests are made of
+
+fn fixed(x: f64, decimals: u8) -> str { let s = ""; std.text.push_f64(mut s, x, decimals); s }
+fn note(text: str) needs { Native, std.sys.Stdio } { let t = Native.now(); std.sys.Stdio.eprintln("${fixed(t, 2)}       $text") }
+fn check(mut s: Stage, ok: bool, what: str) needs { Native, std.sys.Stdio } {
+    if !ok { s.bad += 1 }
+    note("${if ok { "ok  " } else { "BAD " }} ${std.text.replace(what, "\n", " ")}")
+}
+
+/// Lets the pen do its work for this many seconds, or for at least one turn.
+fn pass(mut s: Stage, seconds: f64) needs { World } {
+    let end = Native.now() + seconds
+    while true {
+        if turn(mut s.a) { Native.frame(); Native.wait(0) } else { Native.wait(std.num.min(sleep_for(s.a, Native.now()), 10)) }
+        if Native.now() >= end { return }
+    }
+}
+
+fn until(mut s: Stage, seconds: f64, what: |Stage| -> bool) -> bool needs { World } {
+    let end = Native.now() + seconds
+    while Native.now() < end { if what(s) { return true }; pass(mut s, 0.0) }
+    what(s)
+}
+
+/// Asks its OpenCode something, and waits for the answer.
+fn api(mut s: Stage, args: str) -> str needs { World } {
+    let job = Native.job_start(std.bytes.of_str(opencode_command(s.a, args)), 0)
+    let end = Native.now() + 30.0
+    while Native.job_state(job) == JOB_RUNNING && Native.now() < end { pass(mut s, 0.0) }
+    let out = if Native.job_state(job) == JOB_DONE { "${printed(job, false, false)} " } else { "" }
+    Native.job_drop(job)
+    out
+}
+
+/// Saves what the page looks like now.
+fn look(mut s: Stage, name: str) needs { World } {
+    s.looks += 1
+    let id = 1000000 + s.looks
+    Native.shot(id, [], 0)
+    Native.shot_save(id, 0, s.b, [], Area {}, 0x7fffffff, std.bytes.of_str("${s.dir}\\$name.jpg"))
+    Native.shot_drop(id)
+    // It's taken in the background.
+    pass(mut s, 0.08)
+}
+
+/// Draws as a hand would, and says something meanwhile. `talk` is for how long the button is held, if that's longer.
+fn draw_mark(mut s: Stage, speech: str, p: Path, seconds: f64, talk: f64, show: str) needs { World } {
+    s.a.speech = s.speech(speech)
+    let t0 = Native.now()
+    let from = path_at(p, 0.0)
+    take_event(mut s.a, Event { kind: EV_PEN_DOWN, key: 1, x: from.x.to_i32(), y: from.y.to_i32(), time: t0 })
+    let (t, looked) = (t0, show.is_empty())
+    while t - t0 < std.f64.max(seconds, talk) {
+        // A mouse says where it is about a thousand times a second.
+        let now = Native.now()
+        while t < now {
+            t += 0.001
+            let u = (t - t0) / seconds
+            if u >= 1.0 { continue }
+            let at = path_at(p, u)
+            take_event(mut s.a, Event { kind: EV_PEN_MOVE, x: (at.x + 2.6 * std.f64.sin(u * 21.0 + 1.0)).to_i32(), y: (at.y + 2.6 * std.f64.sin(u * 17.0 + 2.0)).to_i32(), time: t })
+        }
+        if !looked && t - t0 > 0.7 * seconds { look(mut s, show); looked = true }
+        pass(mut s, 0.0)
+    }
+    take_event(mut s.a, Event { kind: EV_PEN_UP, key: 1, time: Native.now() })
+}
+
+/// The last mark that has a card.
+fn last(s: Stage) -> u64 {
+    let out = s.a.marks.len()
+    for i in 0..s.a.marks.len() { if s.a.marks[i].has_card() { out = i } }
+    out
+}
+
+fn state_of(m: Mark) -> str { if !m.has_card() { "none" } else if m.over { "over" } else if m.started { "working" } else if m.phase == Phase.Ready { "waiting" } else { "new" } }
+fn state(s: Stage) -> str { let i = last(s); if i < s.a.marks.len() { state_of(s.a.marks[i]) } else { "" } }
+fn texts(s: Stage) -> str { std.text.join(s.a.marks.map({ m => "${state_of(m)}: ${m.text} ${m.trouble}" }), " | ") }
+fn says(s: Stage) -> str { let i = last(s); if i >= s.a.marks.len() { return "" }; let c = s.a.marks[i].card.clone_words(); "${c.0}: ${c.1}" }
+fn reads(s: Stage) -> str { let i = last(s); if i >= s.a.marks.len() { "" } else { "${s.a.marks[i].card.view.text} ${s.a.marks[i].card.view.now}" } }
+fn choices(s: Stage) -> Vec<str> { let i = last(s); if i >= s.a.marks.len() { [] } else { s.a.marks[i].card.view.replies.clone() } }
+fn offers(s: Stage, first: str) -> bool { let c = choices(s); !c.is_empty() && c[0] == first }
+fn offers_new(s: Stage) -> bool { let c = choices(s); !c.is_empty() && c[c.len() - 1] == "New conversation" }
+fn answerable(s: Stage) -> bool { let i = last(s); i < s.a.marks.len() && s.a.marks[i].card.answerable() }
+fn Card.clone_words(c: Card) -> (str, str) { (c.title.clone(), if c.note.is_empty() { c.view.prompt.clone() } else { c.note.clone() }) }
+
+/// Points at something on the last card and clicks it, or holds it for a while.
+fn click(mut s: Stage, what: Hot, hold: f64) needs { World } {
+    let i = last(s)
+    if i >= s.a.marks.len() { return }
+    let (hwnd, at) = (s.a.marks[i].card.hwnd, Area {})
+    for h in s.a.marks[i].card.hits { if h.0 == what { at = h.1 } }
+    let (x, y) = (at.middle().x.to_i32(), at.middle().y.to_i32())
+    for kind in [EV_MOVE, EV_DOWN] { take_event(mut s.a, Event { kind, hwnd, x, y, time: Native.now() }) }
+    if hold > 0.0 { pass(mut s, hold) }
+    for kind in [EV_UP, EV_LEAVE] { take_event(mut s.a, Event { kind, hwnd, x, y, time: Native.now() }) }
+    pass(mut s, 0.0)
+}
+
+fn esc(mut s: Stage) needs { World } { let i = last(s); if i < s.a.marks.len() { let id = s.a.marks[i].id; take_back(mut s.a, id) }; pass(mut s, 0.3) }
+
+fn answered(mut s: Stage, what: str) needs { Lab } {
+    let t0 = Native.now()
+    let ok = until(mut s, 6.0, { s => state(s) == "working" }) && until(mut s, 90.0, { s => state(s) == "over" })
+    check(mut s, ok, "$what: answered after ${fixed(Native.now() - t0, 1)} s. ${texts(s)}")
+}
+
+/// Marks something without a word, and waits for its card.
+fn silent(mut s: Stage) needs { Lab } {
+    draw_mark(mut s, "quiet", s.ring(), 0.8, 1.0, "")
+    let _ = until(mut s, 5.0, { s => state(s) == "waiting" && answerable(s) })
+    pass(mut s, 0.6)
+    s.a.speech = s.speech("loud")
+}
+
+fn pictures_left(s: Stage) -> u64 needs { std.sys.Fs } { (std.sys.Fs.list("${s.a.home}\\marks") catch { std.sys.IoError { .. } => [] }).len() }
+fn taken_now() -> str needs { Try } { "${Try.memory() >> 20} MB and ${Try.handles()} handles taken" }
+fn slowest(s: Stage) -> str { "slowest frame while drawing ${fixed(s.a.worst * 1000.0, 1)} ms" }
+
+// ---------------------------------------------------------------- the tests
+
+fn play(what: str, dir: str, data: str) -> u8 needs { Lab } {
+    if Native.begin(std.bytes.of_str("BloodPenTry")) == 0 { std.sys.Stdio.eprintln("Another try-out is running."); return 1 }
+    let s = Stage { a: new_app("$dir\\data", dir, data), dir: dir.clone() }
+    s.a.forgets = true
+    s.a.server = SERVER
+    s.a.memory = []
+    std.sys.Fs.write_atomic("$dir\\opencode.json", std.bytes.of_str("{\"permissions\":[{\"action\":\"blood-pen-*\",\"resource\":\"*\",\"effect\":\"ask\"}]}")) catch { std.sys.IoError { .. } => {} }
+    serve(mut s)
+    let to = new_talk(mut s)
+    check(mut s, !to.is_empty(), "its own OpenCode runs")
+    if !to.is_empty() {
+        s.a.only_talk = to
+        s.page = Try.page(if what == "marks" || what == "mouse" || what == "key" { 0 } else { 1 })
+        pass(mut s, 0.6)
+        if bounds_of_window(s.page) is .Some(b) { s.b = b.0 }
+        let (_, k) = screen_at(s.b.x, s.b.y)
+        s.k = k
+        s.a.only = s.b
+        Native.shot_only(s.b)
+        note("at first ${taken_now()}")
+        match what {
+            "marks" => marks_test(mut s)
+            "voice" => voice_test(mut s)
+            "windows" => windows_test(mut s)
+            "needs" => needs_test(mut s)
+            "rough" => rough_test(mut s)
+            _ => mouse_test(mut s, what == "key")
+        }
+        note("${slowest(s)}, ${taken_now()}")
+        Try.close()
+        s.a.only_talk = ""
+        let list = api(mut s, "session.list\n--param\nlimit=60")
+        for t in talks_in(list) { if std.text.ascii_lower_str(t.folder) == std.text.ascii_lower_str(dir) { let _ = api(mut s, "delete\n/api/session/${t.id}") } }
+    }
+    Native.job_drop(s.server)
+    pass(mut s, 0.3)
+    std.sys.Stdio.eprintln(if s.bad == 0 { "All good." } else { "${s.bad} went wrong." })
+    if s.bad == 0 { 0 } else { 1 }
+}
+
+/// Starts an OpenCode of its own, so that the one you use doesn't notice, and doesn't answer in your place.
+fn serve(mut s: Stage) needs { Lab } {
+    s.server = Native.job_start(std.bytes.of_str("${s.a.opencode}\nserve\n--port\n47123"), 1)
+    for _ in 0..40u64 { if !api(mut s, "session.active").is_empty() { break }; pass(mut s, 0.25) }
+    // Its plugins need a moment.
+    pass(mut s, 3.0)
+}
+
+fn new_talk(mut s: Stage) -> str needs { World } { let folder = s.dir.clone(); talk_in(api(mut s, create_args(folder))).id.clone() }
+
+/// Marks with a remark, a picked reply, two in a row, and one without a word.
+fn marks_test(mut s: Stage) needs { Lab } {
+    draw_mark(mut s, "loud", s.ring(), 0.8, 3.6, "1-drawing")
+    let let_go = Native.now()
+    pass(mut s, 0.42)
+    look(mut s, "2-let-go")
+    note(slowest(s))
+    let ok = until(mut s, 6.0, { s => state(s) == "working" })
+    check(mut s, ok, "said and sent after ${fixed(Native.now() - let_go, 1)} s")
+    pass(mut s, 0.5)
+    look(mut s, "3-working")
+    answered(mut s, "a remark")
+    pass(mut s, 0.3)
+    look(mut s, "4-answer")
+    let i = last(s)
+    if i >= s.a.marks.len() { return }
+    let clear = !s.a.marks[i].card.at.meets(s.a.marks[i].area)
+    check(mut s, clear, "the card doesn't cover the mark")
+    if !choices(s).is_empty() {
+        click(mut s, .Reply(0), 0.0)
+        pass(mut s, 0.06)
+        look(mut s, "5-picked")
+        answered(mut s, "a picked reply")
+    }
+    draw_mark(mut s, "slow", s.other(), 0.8, 3.8, "")
+    pass(mut s, 0.12)
+    draw_mark(mut s, "brief", s.line(), 0.8, 1.7, "")
+    pass(mut s, 1.2)
+    look(mut s, "6-two")
+    answered(mut s, "two in a row")
+    let cards: u64 = 0
+    for m in s.a.marks { if m.has_card() { cards += 1 } }
+    check(mut s, cards == 1, "they get one answer")
+    pass(mut s, 0.5)
+    look(mut s, "7-both")
+    draw_mark(mut s, "quiet", Path { at: s.at(236.0, 206.0), w: 226.0 * s.k, h: 96.0 * s.k, turns: 1.0 }, 1.0, 1.2, "")
+    pass(mut s, 1.3)
+    look(mut s, "8-silent")
+    let ok = until(mut s, 9.0, { s => s.a.marks.is_empty() })
+    check(mut s, ok, "nothing is left: ${texts(s)}")
+    pass(mut s, 0.5)
+    let left = pictures_left(s)
+    check(mut s, left == 0, "the pictures are gone: $left")
+}
+
+/// Marks without a word, then picks a conversation and talks on the card.
+fn voice_test(mut s: Stage) needs { Lab } {
+    let still = Path { at: s.at(307.0, 244.0), w: 0.0, h: 0.0, turns: 0.0 }
+    draw_mark(mut s, "quiet", still, 0.8, 1.0, "")
+    pass(mut s, 1.5)
+    check(mut s, s.a.marks.is_empty(), "holding still without a word leaves nothing: ${texts(s)}")
+    draw_mark(mut s, "brief", still, 0.8, 1.7, "")
+    answered(mut s, "holding still with a remark")
+    esc(mut s)
+    let from = path_at(s.ring(), 0.0)
+    take_event(mut s.a, Event { kind: EV_PEN_DOWN, key: 1, x: from.x.to_i32(), y: from.y.to_i32(), time: Native.now() })
+    pass(mut s, 0.5)
+    let drawing = s.a.marks.len()
+    take_event(mut s.a, Event { kind: EV_HOTKEY, key: KEY_ESC, time: Native.now() })
+    take_event(mut s.a, Event { kind: EV_PEN_UP, key: 1, time: Native.now() })
+    pass(mut s, 0.5)
+    check(mut s, drawing == 1 && s.a.marks.is_empty(), "Esc while drawing leaves nothing")
+    silent(mut s)
+    look(mut s, "v1-silent")
+    click(mut s, .Title, 0.0)
+    pass(mut s, 0.7)
+    check(mut s, offers_new(s), "offers ${std.text.join(choices(s), " | ")}")
+    click(mut s, .Title, 0.0)
+    pass(mut s, 0.1)
+    check(mut s, choices(s).is_empty(), "and goes back")
+    click(mut s, .Title, 0.0)
+    pass(mut s, 0.7)
+    let n = choices(s).len()
+    click(mut s, .Reply(n.saturating_sub(1)), 0.0)
+    pass(mut s, 1.5)
+    check(mut s, says(s).starts_with("New conversation"), "picked: ${says(s)}")
+    click(mut s, .Mic, 0.0)
+    pass(mut s, 5.5)
+    look(mut s, "v2-listening")
+    check(mut s, says(s).ends_with("click again to send"), "still there after 5.5 s: ${says(s)}")
+    click(mut s, .Mic, 0.0)
+    answered(mut s, "the microphone, clicked twice")
+    look(mut s, "v3-answer")
+    pass(mut s, 0.3)
+    click(mut s, .Mic, 0.0)
+    pass(mut s, 3.5)
+    click(mut s, .Mic, 0.0)
+    pass(mut s, 0.3)
+    answered(mut s, "a reply by voice")
+    esc(mut s)
+
+    silent(mut s)
+    let i = last(s)
+    let mid = s.a.marks[i].card.at.middle()
+    take_event(mut s.a, Event { kind: EV_PEN_DOWN, key: 1, x: mid.x.to_i32(), y: mid.y.to_i32(), time: Native.now() })
+    pass(mut s, 3.6)
+    check(mut s, says(s).ends_with("let go to send"), "the pen button, held on the card: ${says(s)}")
+    take_event(mut s.a, Event { kind: EV_PEN_UP, key: 1, time: Native.now() })
+    answered(mut s, "and that")
+    esc(mut s)
+
+    silent(mut s)
+    click(mut s, .Mic, 3.6)
+    answered(mut s, "the microphone, held")
+    esc(mut s)
+
+    silent(mut s)
+    click(mut s, .Mic, 0.0)
+    pass(mut s, 0.8)
+    esc(mut s)
+    pass(mut s, 1.2)
+    check(mut s, state(s) == "waiting" && says(s).ends_with("ask about it"), "Esc only stops listening: ${says(s)}")
+    s.a.speech = s.speech("quiet")
+    click(mut s, .Mic, 0.0)
+    pass(mut s, 0.9)
+    click(mut s, .Mic, 0.0)
+    pass(mut s, 1.5)
+    check(mut s, says(s).ends_with("didn't catch that"), "said nothing: ${says(s)}")
+    esc(mut s)
+    check(mut s, s.a.marks.is_empty(), "nothing is left")
+}
+
+/// Whether a picked conversation is remembered for the right windows.
+fn windows_test(mut s: Stage) needs { Lab } {
+    Try.title(std.bytes.of_str("Region map 13 - Sandbox - Test"))
+    silent(mut s)
+    let usual = says(s)
+    click(mut s, .Title, 0.0)
+    pass(mut s, 0.7)
+    let n = choices(s).len()
+    click(mut s, .Reply(n.saturating_sub(1)), 0.0)
+    pass(mut s, 1.5)
+    note("usually $usual, picked ${says(s)}")
+    let picked = recall_talk(s.a.memory, "try", "Region map 13 - Sandbox - Test")
+    // The usual one is another from now on.
+    let next = new_talk(mut s)
+    s.a.only_talk = next.clone()
+    esc(mut s)
+    for (title, want) in [("Region map 14 - Sandbox - Test", picked.clone()), ("Something else - Test", next.clone())] {
+        Try.title(std.bytes.of_str(title))
+        silent(mut s)
+        let i = last(s)
+        let got = if i < s.a.marks.len() { s.a.marks[i].talk.id.clone() } else { "" }
+        check(mut s, !want.is_empty() && got == want, "$title goes to ${if got == picked { "the picked one" } else { "the usual one" }}")
+        esc(mut s)
+    }
+}
+
+fn permission(mut s: Stage, action: str) -> str needs { World } {
+    let to = s.a.only_talk.clone()
+    let out = api(mut s, "post\n/api/session/$to/permission\n--data\n{\"action\":\"$action\",\"resources\":[\"something harmless\"],\"save\":[\"something harmless\"]}")
+    let one = std.json.decode<PermissionEvent>(out) catch { std.json.Bad { .. } => PermissionEvent {} }
+    one.data.id.clone()
+}
+
+/// The permissions that still wait for an answer.
+fn open_now(mut s: Stage) -> str needs { World } {
+    let to = s.a.only_talk.clone()
+    let list = std.json.decode<PermissionList>(api(mut s, "get\n/api/session/$to/permission")) catch { std.json.Bad { .. } => PermissionList {} }
+    std.text.join(list.data.map({ p => p.action.clone() }), ", ")
+}
+
+/// Permission and questions, several at once, answered on the card and elsewhere.
+fn needs_test(mut s: Stage) needs { Lab } {
+    let to = s.a.only_talk.clone()
+    draw_mark(mut s, "loud", s.ring(), 0.8, 3.6, "")
+    answered(mut s, "a remark")
+    let _ = permission(mut s, "blood-pen-first")
+    let _ = permission(mut s, "blood-pen-second")
+    let ok = until(mut s, 4.0, { s => offers(s, "Allow once") })
+    check(mut s, ok, "asks for permission: ${std.text.join(choices(s), " | ")}")
+    pass(mut s, 0.7)
+    look(mut s, "n1-permission")
+    check(mut s, reads(s).contains("blood-pen-first"), "the first one first: ${reads(s)}")
+    click(mut s, .Reply(0), 0.0)
+    let ok = until(mut s, 6.0, { s => reads(s).contains("blood-pen-second") })
+    check(mut s, ok, "then the second: ${reads(s)}")
+    let left = open_now(mut s)
+    check(mut s, left == "blood-pen-second", "only the first got an answer, still open: $left")
+    click(mut s, .Reply(2), 0.0)
+    pass(mut s, 1.5)
+    let left = open_now(mut s)
+    check(mut s, left.is_empty(), "none are open: $left")
+    check(mut s, state(s) == "over" && !reads(s).contains("Allow"), "and the answer is back: ${reads(s)}")
+
+    let third = permission(mut s, "blood-pen-third")
+    let _ = until(mut s, 4.0, { s => offers(s, "Allow once") })
+    // In the same moment it's answered in OpenCode.
+    click(mut s, .Reply(1), 0.0)
+    let _ = api(mut s, "post\n/api/session/$to/permission/$third/reply\n--data\n{\"decision\":\"reject\"}")
+    pass(mut s, 2.5)
+    look(mut s, "n2-elsewhere")
+    check(mut s, state(s) == "over" && !reads(s).contains("Allow") && !reads(s).contains("work"), "answered in both places: ${reads(s)}")
+
+    let _ = api(mut s, "post\n/api/session/$to/form\n--data\n{\"title\":\"Test\",\"fields\":[{\"key\":\"color\",\"type\":\"string\",\"title\":\"Which color?\",\"options\":[{\"label\":\"Red\",\"value\":\"red\"},{\"label\":\"Crimson\",\"value\":\"crimson\"}]},{\"key\":\"name\",\"type\":\"string\",\"title\":\"Which name?\",\"options\":[{\"label\":\"Pen\",\"value\":\"pen\"}]}]}")
+    let ok = until(mut s, 4.0, { s => offers(s, "Red") })
+    check(mut s, ok, "asks a question: ${reads(s)}")
+    look(mut s, "n3-question")
+    click(mut s, .Reply(1), 0.0)
+    let ok = until(mut s, 2.0, { s => offers(s, "Pen") })
+    check(mut s, ok, "and the next: ${reads(s)}")
+    click(mut s, .Reply(0), 0.0)
+    pass(mut s, 1.5)
+    let forms = std.json.decode<FormList>(api(mut s, "get\n/api/session/$to/form")) catch { std.json.Bad { .. } => FormList {} }
+    check(mut s, forms.data.is_empty() && state(s) == "over", "answered: ${reads(s)}")
+    esc(mut s)
+    check(mut s, s.a.marks.is_empty(), "nothing is left")
+}
+
+/// How long until its OpenCode rests, or -1.
+fn rests(mut s: Stage, talk: str) -> f64 needs { World } {
+    let t0 = Native.now()
+    while Native.now() - t0 < 4.0 { if !api(mut s, "session.active").contains(talk) { return Native.now() - t0 } }
+    -1.0
+}
+
+/// Changes its mind at every possible moment.
+fn rough_test(mut s: Stage) needs { Lab } {
+    let to = s.a.only_talk.clone()
+    for wait in [0.0f64, 0.06, 0.25, 0.5, 0.7, 0.8, 0.9, 1.0, 1.1, 1.3, 1.7, 2.2, 3.0, 4.0] {
+        draw_mark(mut s, "loud", s.ring(), 0.4, 3.6, "")
+        pass(mut s, wait)
+        let was = "${state(s)}, ${reads(s)}"
+        esc(mut s)
+        pass(mut s, 1.2)
+        let (rest, left) = (rests(mut s, to), pictures_left(s))
+        check(mut s, s.a.marks.is_empty() && rest >= 0.0 && left == 0, "Esc ${fixed(wait, 2)} s after the card came ($was): ${s.a.marks.len()} marks and $left pictures left, OpenCode rests after ${fixed(rest, 1)} s")
+    }
+    for wait in [0.0f64, 0.3, 0.9, 2.0] {
+        draw_mark(mut s, "loud", s.ring(), 0.4, 3.6, "")
+        let _ = until(mut s, 6.0, { s => state(s) == "working" })
+        pass(mut s, wait)
+        click(mut s, .Title, 0.0)
+        let _ = until(mut s, 3.0, { s => offers_new(s) })
+        let n = choices(s).len()
+        click(mut s, .Reply(n.saturating_sub(1)), 0.0)
+        pass(mut s, 1.5)
+        let rest = rests(mut s, to)
+        check(mut s, rest >= 0.0 && says(s).starts_with("New conversation"), "moved to a new conversation after ${fixed(wait, 1)} s, the first one rests after ${fixed(rest, 1)} s: ${says(s)}")
+        let ok = until(mut s, 90.0, { s => state(s) == "over" })
+        check(mut s, ok, "and it answers there: ${texts(s)}")
+        esc(mut s)
+        s.a.memory = []
+    }
+    for second in ["brief", "quiet"] {
+        draw_mark(mut s, "slow", s.ring(), 0.4, 3.8, "")
+        draw_mark(mut s, second, s.other(), 0.4, if second == "brief" { 1.7 } else { 0.5 }, "")
+        pass(mut s, 1.5)
+        let ok = until(mut s, 90.0, { s => s.a.marks.all({ m => m.over }) || !s.a.marks.any({ m => m.started && !m.over }) })
+        let said = s.a.marks.any({ m => m.over && !m.text.is_empty() })
+        check(mut s, ok && said, "two at once, the second is $second: ${texts(s)}")
+        while !s.a.marks.is_empty() { esc(mut s) }
+    }
+    draw_mark(mut s, "slow", s.ring(), 0.4, 3.8, "")
+    let _ = until(mut s, 20.0, { s => reads(s).contains("command") })
+    Native.job_drop(s.server)
+    pass(mut s, 1.5)
+    note("OpenCode is gone: ${reads(s)}")
+    serve(mut s)
+    let ok = until(mut s, 30.0, { s => state(s) == "over" })
+    check(mut s, ok, "OpenCode started again meanwhile: ${texts(s)} ${reads(s)}")
+    esc(mut s)
+    pass(mut s, 0.5)
+    let left = pictures_left(s)
+    check(mut s, left == 0, "$left pictures left")
+    note(taken_now())
+    pass(mut s, 5.0)
+}

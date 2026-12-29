@@ -1,0 +1,134 @@
+/// Talks to OpenCode through its own command, which finds, starts and signs in to it. So this never sees the password.
+namespace pen
+
+const LESSON: str = "A message with a line that starts with \"Blood pen:\" comes from a pen that draws on the user's screen. They marked something and said a remark about it. The first picture shows the mark in crimson. If there's a second one, it shows the whole window.\nThey read your answer on a small card next to the mark, not here. So when you answer such a message, or a short reply that follows one, use one or two short, plain sentences, at most 40 words, without headings, tables or code blocks. Do the work itself as usual.\nIf there's something sensible to do next, end with one last line like this, with one to four replies of at most four words each to pick from:\nReplies: Fix it | Show me the code | Leave it\nLeave that line out if there's nothing to choose."
+
+/// A conversation. Without an ID it's none.
+struct Talk { id: str = "", title: str = "", folder: str = "", busy: f64 = 0.0 }
+
+/// Something you said, on its way to a conversation.
+struct Message {
+    id: str = ""
+    text: str = ""
+    to: str = ""
+    /// The AI only works because of this, so taking it back can stop the AI.
+    alone: bool = false
+    posted: bool = false
+    seen: bool = false
+}
+
+/// What a request is for. Those that start with `Catch` find out what happened while the pen wasn't listening.
+@derive(Copy, Eq) enum What { Talks, Known, Create, Move, Running, Teach, Send, Unsend, Halt, Writer, Reply, CatchRunning, CatchWriter, CatchPermissions, CatchForms, CatchText, Microphone, Words }
+
+/// A background program that will answer.
+struct Call {
+    job: u32
+    what: What
+    /// The mark it's for, or 0, and the message, conversation, file or need it's about.
+    mark: u64 = 0
+    about: str = ""
+    to: str = ""
+    since: f64 = 0.0
+    /// The AI only works because of the message, and the message isn't wanted anymore.
+    alone: bool = false
+    unwanted: bool = false
+}
+
+@derive(std.Json) struct Place { directory: str = "" }
+@derive(std.Json) struct Times { busy: Option<f64> = .None, created: f64 = 0.0, archived: Option<f64> = .None }
+@derive(std.Json) struct SessionInfo { id: str = "", title: str = "", location: Place = Place {}, time: Times = Times {} }
+@derive(std.Json) struct OneSession { data: SessionInfo = SessionInfo {} }
+@derive(std.Json) struct SessionList { data: Vec<SessionInfo> = [] }
+@derive(std.Json) struct NewSession { location: Place }
+@derive(std.Json) struct SentFile { uri: str, name: str }
+@derive(std.Json) struct SentMessage { id: str, text: str, files: Vec<SentFile> }
+@derive(std.Json) struct Value { value: str }
+@derive(std.Json) struct Kind { type: str = "" }
+@derive(std.Json) struct OneMessage { data: Kind = Kind {} }
+@derive(std.Json) struct TextPart { type: str = "", text: str = "" }
+@derive(std.Json) struct TextMessage { content: Vec<TextPart> = [] }
+@derive(std.Json) struct TextMessages { data: Vec<TextMessage> = [] }
+@derive(std.Json) struct Said { message: str = "" }
+@derive(std.Json) struct EventData { id: str = "", inboxID: str = "", requestID: str = "", sessionID: str = "", parentID: Option<str> = .None, delta: str = "", text: str = "", name: str = "", error: Said = Said {} }
+@derive(std.Json) struct EventLine { type: str = "", data: EventData = EventData {} }
+
+// ---------------------------------------------------------------- requests, one argument per line
+
+fn list_args() -> str { "session.list\n--param\nlimit=40\n--param\nparentID=null\n--param\narchived=false" }
+fn find_args(id: str) -> str { "session.get\n--param\nsessionID=$id" }
+fn create_args(folder: str) -> str { "session.create\n--data\n${std.json.encode(NewSession { location: Place { directory: folder.clone() } })}" }
+fn teach_args(id: str) -> str { "put\n/api/experimental/session/$id/instructions/entries/blood-pen\n--data\n${std.json.encode(Value { value: LESSON.clone() })}" }
+fn unsend_args(to: str, id: str) -> str { "delete\n/api/session/$to/inbox/$id" }
+fn halt_args(to: str) -> str { "session.interrupt\n--param\nsessionID=$to" }
+fn writer_args(to: str, id: str) -> str { "session.message.get\n--param\nsessionID=$to\n--param\nmessageID=$id" }
+fn last_args(to: str) -> str { "session.message.list\n--param\nsessionID=$to\n--param\nlimit=1\n--param\norder=desc\n--param\ntype=assistant" }
+
+fn send_args(m: Message, text: str, files: Vec<str>) -> str {
+    let sent: Vec<SentFile> = []
+    for f in files { sent.push(SentFile { uri: file_address(f), name: if sent.is_empty() { "The mark" } else { "The whole window" } }) }
+    "session.prompt\n--param\nsessionID=${m.to}\n--data\n${std.json.encode(SentMessage { id: m.id.clone(), text: text.clone(), files: move sent })}"
+}
+
+/// The types go in the address, because `--param` only keeps the last one of a name.
+fn listen_args() -> str {
+    let out = "get\n/api/event?"
+    for kind in [
+        "session.created", "session.inbox.delivered", "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted",
+        "session.text.started", "session.text.delta", "session.text.ended", "session.tool.input.started", "session.tool.input.ended", "session.retry.scheduled",
+        "permission.asked", "permission.replied", "form.created", "form.replied", "form.cancelled"
+    ] { out.push("types=$kind&") }
+    out[0..out.len() - 1].clone()
+}
+
+/// A path as an address, such as file:///C:/Users/me/a%20b.jpg.
+fn file_address(path: str) -> str {
+    let out = "file:///"
+    for b in std.bytes.of_str(std.text.replace(path, "\\", "/")) {
+        let plain = is_digit(b) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 47 || b == 58 || b == 45 || b == 46 || b == 95 || b == 126
+        if plain { std.text.push_scalar(mut out, b.to_u32()) } else {
+            out.push("%")
+            for d in [b >> 4, b & 15] { std.text.push_scalar(mut out, std.enc.hex_digit_upper(d.to_u64()).to_u32()) }
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------- answers
+
+fn talk_of(s: SessionInfo) -> Talk { Talk { id: s.id.clone(), title: if s.title.is_empty() { "New conversation" } else { s.title.clone() }, folder: s.location.directory.clone(), busy: s.time.busy ?? s.time.created } }
+
+/// Recent conversations. The one the AI last worked in comes first.
+fn talks_in(json: str) -> Vec<Talk> {
+    let list = std.json.decode<SessionList>(json) catch { std.json.Bad { .. } => SessionList {} }
+    let out = list.data.map({ s => talk_of(s) })
+    out.sort_by_key { t => 0 - t.busy.to_i64() }
+    out
+}
+
+/// One conversation, or nothing if it's archived or gone.
+fn talk_in(json: str) -> Talk {
+    let one = std.json.decode<OneSession>(json) catch { std.json.Bad { .. } => OneSession {} }
+    if one.data.id.is_empty() || one.data.time.archived.is_some() { Talk {} } else { talk_of(one.data) }
+}
+
+/// The last thing the AI wrote.
+fn text_in(json: str) -> str {
+    let out = ""
+    let all = std.json.decode<TextMessages>(json) catch { std.json.Bad { .. } => TextMessages {} }
+    for m in all.data { for p in m.content { if p.type == "text" { out = p.text.clone() } } }
+    out
+}
+
+/// Who wrote a message, or nothing if there's no such message.
+fn writer_in(json: str) -> str {
+    let one = std.json.decode<OneMessage>(json) catch { std.json.Bad { .. } => OneMessage {} }
+    one.data.type.clone()
+}
+
+/// Why OpenCode didn't do something, in its own words if there are any.
+fn reason_in(out: str, err: str) -> str {
+    let said = std.json.decode<Said>(out) catch { std.json.Bad { .. } => Said {} }
+    if !said.message.trim().is_empty() { return said.message.trim() }
+    let lines = err.trim().lines()
+    if lines.is_empty() || lines[0].is_empty() { "OpenCode didn't take that." } else { lines[0].clone() }
+}

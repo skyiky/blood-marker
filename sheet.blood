@@ -1,0 +1,103 @@
+/// Ink on the screen. Each mark has a see-through window of its own.
+namespace pen
+
+/// How long a line takes to find its final shape, and its ink to dry, in seconds.
+const SETTLE: f64 = 0.34
+const DRY: f64 = 1.6
+/// Sheets grow in steps, so that they don't change their size with every frame.
+const GRID: i32 = 128
+
+struct Sheet {
+    hwnd: u64 = 0
+    stroke: Stroke = Stroke {}
+    /// The picture while it still changes, and the length of its rows.
+    px: Vec<u32> = []
+    wide: i32 = 0
+    tall: i32 = 0
+    /// Where it is, before its window moved.
+    area: Area = Area {}
+    live: bool = true
+    released: f64 = 0.0
+    alpha: f64 = 1.0
+    goal: f64 = 1.0
+    /// The time of the last frame.
+    last: f64 = 0.0
+    dry: bool = false
+    leaving: bool = false
+    /// How far its window has moved since, and how far this has followed.
+    by: By = By {}
+    placed: By = By {}
+}
+
+/// A new sheet, which is left out of pictures of the screen until one was taken.
+fn new_sheet(at: P, time: f64, scale: f64) -> Sheet needs { Native } {
+    let s = Sheet { hwnd: Native.window(0, 0), stroke: Stroke { scale } }
+    Native.unseen(s.hwnd)
+    add_point(mut s.stroke, at, time)
+    s
+}
+
+/// Lets go of the pen. Returns the line in its final shape, with dry ink.
+fn release_sheet(mut s: Sheet, now: f64) -> Vec<Dab> {
+    let k = s.stroke.scale
+    if s.stroke.length() < 7.0 * k {
+        // Holding without drawing leaves a drop where you pointed.
+        let c = s.stroke.even[0]
+        for i in 0..=24u64 { let r = 4.0 * k * i.to_f64() / 24.0; add_point(mut s.stroke, P { x: c.x + r * std.f64.sin(i.to_f64() * 0.5), y: c.y - r * std.f64.cos(i.to_f64() * 0.5) }, now) }
+    }
+    finish_stroke(mut s.stroke)
+    s.live = false
+    s.released = now
+    settled_line(s.stroke, 1.0, 0.0)
+}
+
+fn down_to(x: i32, step: i32) -> i32 { std.f64.floor(x.to_f64() / step.to_f64()).to_i32() * step }
+
+/// The last bit of a line, which is all that changes while you hold still.
+fn tip_of(line: Vec<Dab>, scale: f64) -> Area {
+    let end = line[line.len() - 1].at
+    let i = line.len() - 1
+    while i > 0 && (end - line[i].at).to_f64() < 26.0 * scale { i -= 1 }
+    bounds_of(line.view_of()[i..], scale).grown((3.0 * scale).to_i32() + 1)
+}
+
+/// Draws a frame of it. Returns whether it still changes.
+fn draw_sheet(mut s: Sheet, now: f64, loud: f64, colors: Vec<Tone>) -> bool needs { Native, std.tasks.Tasks } {
+    let step = if s.last == 0.0 { 0.007 } else { std.f64.min(0.05, now - s.last) }
+    s.last = now
+    let was = s.alpha
+    s.alpha += std.f64.clamp(s.goal - s.alpha, 0.0 - step / 0.22, step / 0.22)
+    let same = was == s.alpha && s.placed == s.by
+    let fresh = Area {}
+    let k = s.stroke.scale
+    if !s.dry {
+        let past = now - s.released
+        let line = if s.live { live_line(s.stroke, now, loud) } else {
+            let left = 1.0 - std.f64.clamp(past / SETTLE, 0.0, 1.0)
+            s.dry = past > DRY
+            settled_line(s.stroke, 1.0 - left * left * left, 0.9 * std.f64.exp(-3.0 * std.f64.max(0.0, past) / DRY))
+        }
+        let b = bounds_of(line, k)
+        b = area_of(down_to(b.x, GRID), down_to(b.y, GRID), down_to(b.right() + GRID - 1, GRID), down_to(b.bottom() + GRID - 1, GRID))
+        let part = if s.live && b == s.area && now - s.stroke.moved > 4.0 { tip_of(line, k).cut(b) } else { b }
+        if s.wide < b.w || s.tall < b.h {
+            s.wide = std.num.max(s.wide, b.w + GRID)
+            s.tall = std.num.max(s.tall, b.h + GRID)
+            s.px = std.Vec.filled<u32>((s.wide * s.tall).to_u64(), 0)
+            let _ = Native.room(s.hwnd, s.wide, s.tall)
+            part = b
+        }
+        paint_ink(line, part, mut s.px, s.wide.to_u64(), b.x, b.y, k, colors)
+        fresh = part.moved(0 - b.x, 0 - b.y)
+        Native.draw(s.hwnd, s.px.view_of()[(fresh.y * s.wide + fresh.x).to_u64()..], s.wide.to_u64(), fresh)
+        if s.dry { s.px = [] }
+        same = same && b == s.area
+        s.area = b
+    } else if same { return s.leaving && s.alpha > 0.0 }
+    Native.place(s.hwnd, s.area.along(s.by), (255.0 * s.alpha).to_u32(), if same { fresh } else { Area {} })
+    s.placed = s.by
+    true
+}
+
+fn fade_sheet(mut s: Sheet, to: f64) { if !s.leaving { s.goal = to } }
+fn remove_sheet(mut s: Sheet) { s.goal = 0.0; s.leaving = true }

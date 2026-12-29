@@ -1,0 +1,183 @@
+/// The test with real mouse and key presses. They only go to the page, and stop as soon as someone else moves the mouse.
+namespace pen
+
+const KEY_F13: u32 = 0x7c
+
+fn stop(mut s: Stage, why: str) { if s.stopped.is_empty() { s.stopped = why.clone() } }
+
+fn press(mut s: Stage, by_key: bool, down: bool) needs { Try } { if s.stopped.is_empty() || !down { if by_key { Try.key(KEY_F13, flag(down)) } else { Try.forward(flag(down)) } } }
+
+/// Moves the pointer, but only over the page and the card.
+fn go_to(mut s: Stage, p: P) needs { Lab } {
+    if !s.stopped.is_empty() { return }
+    let now = Area {}
+    Try.pointer(mut now)
+    if Try.touched() > 25 || std.num.max(now.x - s.pointer.x, s.pointer.x - now.x) + std.num.max(now.y - s.pointer.y, s.pointer.y - now.y) > 6 { stop(mut s, "Someone used the mouse, so this stopped."); return }
+    Try.move_to(p.x.to_i32(), p.y.to_i32())
+    let to = Area {}
+    Try.pointer(mut to)
+    s.pointer = to
+    let (on, i) = (Native.window_at(to.x, to.y), last(s))
+    if on != s.page && (i >= s.a.marks.len() || on != s.a.marks[i].card.hwnd) { stop(mut s, "Another window is in the way, so this stopped.") }
+}
+
+/// Presses a key while the page has the keyboard.
+fn tap(mut s: Stage, key: u32) needs { Lab } {
+    if !s.stopped.is_empty() { return }
+    if Try.front() != s.page { stop(mut s, "Another window has the keyboard, so this stopped."); return }
+    for down in [1u32, 0] { Try.key(key, down) }
+}
+
+fn click_at(mut s: Stage, p: P) needs { Lab } {
+    go_to(mut s, p)
+    pass(mut s, 0.12)
+    if !s.stopped.is_empty() { return }
+    Try.click(1)
+    pass(mut s, 0.04)
+    Try.click(0)
+}
+
+/// Draws the ring with the pen button, for `hold` seconds if that's longer, and can press Esc on the way.
+fn hold_ring(mut s: Stage, by_key: bool, speech: str, hold: f64, cancel: bool) needs { Lab } {
+    s.a.speech = s.speech(speech)
+    let (ring, left) = (s.ring(), cancel)
+    go_to(mut s, path_at(ring, 0.0))
+    pass(mut s, 0.1)
+    press(mut s, by_key, true)
+    let t0 = Native.now()
+    while Native.now() - t0 < std.f64.max(0.9, hold) && s.stopped.is_empty() {
+        let u = (Native.now() - t0) / 0.9
+        if u < 1.0 { go_to(mut s, path_at(ring, u)) }
+        if left && u > 0.6 { left = false; tap(mut s, KEY_ESC) }
+        pass(mut s, 0.0)
+    }
+    press(mut s, by_key, false)
+}
+
+fn mouse_test(mut s: Stage, by_key: bool) needs { Lab } {
+    let before = Try.front()
+    let origin = Area {}
+    Try.pointer(mut origin)
+    s.pointer = origin
+    if Native.watch(if by_key { 0 } else { 2 }, if by_key { KEY_F13 } else { 0 }) == 0 { check(mut s, false, "The pen button is taken. Quit the pen first."); return }
+    mouse_steps(mut s, by_key)
+    press(mut s, by_key, false)
+    if s.stopped.is_empty() { Try.move_to(origin.x, origin.y) } else { let why = s.stopped.clone(); check(mut s, false, why) }
+    if before != 0 { Native.front(before) }
+    Native.unwatch()
+}
+
+fn mouse_steps(mut s: Stage, by_key: bool) needs { Lab } {
+    let k = s.k
+    let on_page = s.at(900.0, 480.0)
+    click_at(mut s, on_page)
+    pass(mut s, 0.3)
+    Try.top(0)
+    pass(mut s, 0.2)
+    check(mut s, Try.front() == s.page, "the page has the keyboard")
+    let _ = Try.side()
+    press(mut s, by_key, true)
+    pass(mut s, 0.06)
+    press(mut s, by_key, false)
+    pass(mut s, 0.4)
+    let side = Try.side()
+    check(mut s, s.a.marks.is_empty() && side == (if by_key { 0 } else { 11 }), "a quick press only reaches the page if it's a mouse button: $side")
+    let from = path_at(s.ring(), 0.0)
+    if by_key {
+        Try.forward(1)
+        pass(mut s, 0.5)
+        Try.forward(0)
+        pass(mut s, 0.4)
+        let side = Try.side()
+        check(mut s, side == 11 && s.a.marks.is_empty(), "the forward button is left alone: $side")
+    } else {
+        go_to(mut s, from)
+        press(mut s, by_key, true)
+        for i in 1..=8u64 { go_to(mut s, P { x: from.x + 3.0 * i.to_f64(), y: from.y }); pass(mut s, 0.01) }
+        press(mut s, by_key, false)
+        pass(mut s, 0.7)
+        let side = Try.side()
+        check(mut s, s.a.marks.is_empty() && side == 11, "so does one that moves: $side, ${s.a.marks.len()} marks")
+    }
+    s.a.speech = s.speech("quiet")
+    press(mut s, by_key, true)
+    pass(mut s, 0.6)
+    press(mut s, by_key, false)
+    pass(mut s, 1.5)
+    let side = Try.side()
+    check(mut s, s.a.marks.is_empty() && side == 0, "holding it without a word or a stroke leaves nothing: ${s.a.marks.len()}, $side")
+    let _ = Try.typed()
+    hold_ring(mut s, by_key, "quiet", 0.0, true)
+    pass(mut s, 0.5)
+    let (side, keys) = (Try.side(), Try.typed())
+    check(mut s, s.a.marks.is_empty() && side == 0 && keys == 0, "Esc while drawing leaves nothing: ${s.a.marks.len()}, the page saw $side and $keys keys")
+    hold_ring(mut s, by_key, "loud", 3.6, false)
+    let _ = until(mut s, 6.0, { s => state(s) == "working" })
+    hold_ring(mut s, by_key, "quiet", 0.0, true)
+    pass(mut s, 0.5)
+    let keys = Try.typed()
+    check(mut s, s.a.marks.len() == 1 && keys == 0, "Esc while drawing the next one leaves the first alone: ${texts(s)}, $keys keys")
+    tap(mut s, KEY_ESC)
+    pass(mut s, 2.5)
+    let (keys, to) = (Try.typed(), s.a.only_talk.clone())
+    let rest = rests(mut s, to)
+    check(mut s, s.a.marks.is_empty() && rest >= 0.0 && keys == 0, "and Esc takes that back too: ${s.a.marks.len()} marks, $keys keys")
+    hold_ring(mut s, by_key, "loud", 3.6, false)
+    answered(mut s, "a remark")
+    check(mut s, Try.front() == s.page, "the page keeps the keyboard")
+    let i = last(s)
+    if !s.stopped.is_empty() || i >= s.a.marks.len() { return }
+    let on = s.a.marks[i].card.at.middle()
+    go_to(mut s, on)
+    pass(mut s, 0.06)
+    go_to(mut s, P { x: on.x + 6.0, y: on.y })
+    pass(mut s, 0.3)
+    look(mut s, "m1-pointing")
+    if !choices(s).is_empty() {
+        tap(mut s, 0x31)
+        pass(mut s, 0.7)
+        let keys = Try.typed()
+        check(mut s, state(s) == "working" && keys == 0, "pressing 1 picks the first reply: $keys keys")
+        answered(mut s, "the reply")
+    }
+    let i = last(s)
+    if !s.stopped.is_empty() || i >= s.a.marks.len() { return }
+    let on = s.a.marks[i].card.at.middle()
+    s.a.speech = s.speech("loud")
+    go_to(mut s, on)
+    pass(mut s, 0.1)
+    press(mut s, by_key, true)
+    pass(mut s, 0.7)
+    look(mut s, "m2-listening")
+    pass(mut s, 2.9)
+    press(mut s, by_key, false)
+    let ok = until(mut s, 8.0, { s => state(s) == "working" })
+    check(mut s, ok && s.a.marks.len() == 1, "held on the card, it goes on")
+    answered(mut s, "a reply by voice")
+    pass(mut s, 0.3)
+    let i = last(s)
+    if !s.stopped.is_empty() || i >= s.a.marks.len() { return }
+    let (at, hwnd) = (s.a.marks[i].card.at, s.a.marks[i].card.hwnd)
+    click_at(mut s, P { x: at.x.to_f64() + 120.0 * k, y: at.bottom().to_f64() - 18.0 * k })
+    pass(mut s, 0.3)
+    let mine = Try.front() == hwnd
+    check(mut s, mine, "a click on the field gives it the keyboard")
+    if mine {
+        for c in "Thanks, that is all.".chars() { Try.letter(c) }
+        pass(mut s, 0.2)
+        look(mut s, "m3-typed")
+        if Try.front() == hwnd { for down in [1u32, 0] { Try.key(KEY_ENTER, down) } }
+        pass(mut s, 0.5)
+        check(mut s, Try.front() == s.page && state(s) == "working", "Enter sends it and gives the keyboard back")
+        answered(mut s, "a typed reply")
+        pass(mut s, 0.3)
+    }
+    let i = last(s)
+    if !s.stopped.is_empty() || i >= s.a.marks.len() { return }
+    let at = s.a.marks[i].card.at
+    let _ = (Try.side(), Try.typed())
+    click_at(mut s, P { x: at.right().to_f64() - 19.0 * k, y: at.y.to_f64() + 19.0 * k })
+    pass(mut s, 0.5)
+    let (side, keys) = (Try.side(), Try.typed())
+    check(mut s, s.a.marks.is_empty() && side == 0 && keys == 0, "the cross closes it: ${s.a.marks.len()} marks, the page saw $side and $keys keys")
+}

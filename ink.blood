@@ -1,0 +1,199 @@
+/// Paints a line as blood from a nib: nearly flat, darker where it pools at the edges, and glossy until it dries.
+namespace pen
+
+/// The direction of the light, and what turns it into the one halfway to the eye.
+const LIGHT_X: f32 = -0.46
+const LIGHT_Y: f32 = -0.62
+const LIGHT_Z: f32 = 0.636
+const HALF: f32 = 0.5529
+/// Dabs that are looked at together, and the size of the tiles they're painted in.
+const RUN: u64 = 16
+const TILE_W: i32 = 128
+const TILE_H: i32 = 32
+
+@derive(Copy) struct Tone { r: f32 = 0.0, g: f32 = 0.0, b: f32 = 0.0 }
+
+/// The color of the line, from deep to bright along its length.
+fn tone_at(u: f32) -> Tone {
+    let steps: [(f32, Tone); 4] = [(0.0, Tone { r: 122.0, g: 9.0, b: 28.0 }), (0.3, Tone { r: 170.0, g: 17.0, b: 42.0 }), (0.68, Tone { r: 220.0, g: 31.0, b: 58.0 }), (1.0, Tone { r: 244.0, g: 52.0, b: 80.0 })]
+    let k: u64 = 1
+    while k < 3 && u > steps[k].0 { k += 1 }
+    let ((from, a), (to, b)) = (steps[k - 1], steps[k])
+    let v = (u - from) / (to - from)
+    Tone { r: a.r + (b.r - a.r) * v, g: a.g + (b.g - a.g) * v, b: a.b + (b.b - a.b) * v }
+}
+
+fn tones() -> Vec<Tone> { std.Vec.from_fn(257, { i => tone_at(i.to_f32() / 256.0) }) }
+
+/// How far the ink soaks into what's around it.
+fn halo_of(scale: f64) -> f32 { (5.0 * scale).to_f32() }
+
+fn bounds_of(line: [Dab], scale: f64) -> Area {
+    if line.len() == 0 { return Area {} }
+    let h = halo_of(scale) + 2.0
+    let (x0, y0, x1, y1) = (line[0].x, line[0].y, line[0].x, line[0].y)
+    for d in line {
+        x0 = std.f32.min(x0, d.x - d.r - h)
+        y0 = std.f32.min(y0, d.y - d.r - h)
+        x1 = std.f32.max(x1, d.x + d.r + h)
+        y1 = std.f32.max(y1, d.y + d.r + h)
+    }
+    area_of(std.f32.floor(x0).to_i32(), std.f32.floor(y0).to_i32(), std.f32.ceil(x1).to_i32(), std.f32.ceil(y1).to_i32())
+}
+
+/// The part of the line that's nearest to a pixel so far.
+@derive(Copy) struct Spot { edge: f32 = 1000000.0, r: f32 = 0.0, nx: f32 = 0.0, ny: f32 = 0.0, tone: f32 = 0.0, wet: f32 = 0.0, at: f32 = 0.0 }
+
+/// Ink on a pixel, multiplied by how much it covers.
+@derive(Copy) struct Laid { r: f32 = 0.0, g: f32 = 0.0, b: f32 = 0.0, a: f32 = 0.0 }
+
+/// Replaces what's in `area` of a picture with the line. Its first pixel is at `x`, `y` on the screen, and its rows are
+/// `stride` apart.
+fn paint_ink(line: Vec<Dab>, area: Area, mut px: Vec<u32>, stride: u64, x: i32, y: i32, scale: f64, colors: Vec<Tone>) needs { std.tasks.Tasks } {
+    if area.empty() { return }
+    // Pieces of the line know where they are, so a tile only looks at those that touch it.
+    let runs = std.Vec.from_fn((line.len() + RUN - 1) / RUN, { r => bounds_of(line.view_of()[(r * RUN).saturating_sub(1)..std.num.min(line.len(), (r + 1) * RUN)], scale) })
+    let from = (area.y - y).to_u64() * stride
+    let to = from + area.h.to_u64() * stride
+    let part = px.slice_mut(from, to)
+    std.tasks.par_for_chunks_mut(mut part, TILE_H.to_u64() * stride) { n, mut rows =>
+        let band = Area { y: area.y + n.to_i32() * TILE_H, h: TILE_H, ..area }.cut(area)
+        let size = (TILE_W * TILE_H).to_u64()
+        let spots = std.Vec.filled<Spot>(size, Spot {})
+        let under = std.Vec.filled<Laid>(size, Laid {})
+        let left = area.x
+        while left < area.right() {
+            let tile = Area { x: left, w: TILE_W, ..band }.cut(band)
+            paint_tile(line, runs, tile, mut rows, stride, (left - x).to_u64(), scale, colors, mut spots, mut under)
+            left += TILE_W
+        }
+    }
+}
+
+fn paint_tile(line: [Dab], runs: [Area], tile: Area, mut out: [u32], stride: u64, first: u64, scale: f64, colors: [Tone], mut spots: [Spot], mut under: [Laid]) {
+    let w = tile.w.to_u64()
+    let h = tile.h.to_u64()
+    let halo = halo_of(scale)
+    let any = false
+    for r in 0..runs.len() {
+        if !runs[r].meets(tile) { continue }
+        if !any { for i in 0..w * h { spots[i] = Spot {}; under[i] = Laid {} } }
+        any = true
+        for i in r * RUN..std.num.min(line.len(), (r + 1) * RUN) { near_piece(line[i.saturating_sub(1)], line[i], tile, scale, halo, colors, mut spots, mut under) }
+    }
+    for y in 0..h {
+        let row = y * stride + first
+        if !any { for x in 0..w { out[row + x] = 0 }; continue }
+        for x in 0..w {
+            let i = y * w + x
+            if spots[i].edge < 100000.0 { under[i] = lay(spots[i], under[i], tile.x + x.to_i32(), tile.y + y.to_i32(), halo, scale, colors) }
+            let l = under[i]
+            out[row + x] = if l.a < 0.002 { 0 } else { ((l.a * 255.0 + 0.5).to_u32() << 24) | ((l.r + 0.5).to_u32() << 16) | ((l.g + 0.5).to_u32() << 8) | (l.b + 0.5).to_u32() }
+        }
+    }
+}
+
+/// Takes the piece between two dabs into account, for the pixels of a tile it's near to.
+fn near_piece(a: Dab, b: Dab, tile: Area, scale: f64, halo: f32, colors: [Tone], mut spots: [Spot], mut under: [Laid]) {
+    let pad = std.f32.max(a.r, b.r) + halo + 1.0
+    let y0 = std.num.max(tile.y, std.f32.floor(std.f32.min(a.y, b.y) - pad).to_i32())
+    let y1 = std.num.min(tile.bottom(), std.f32.ceil(std.f32.max(a.y, b.y) + pad).to_i32())
+    let x0 = std.num.max(tile.x, std.f32.floor(std.f32.min(a.x, b.x) - pad).to_i32())
+    let x1 = std.num.min(tile.right(), std.f32.ceil(std.f32.max(a.x, b.x) + pad).to_i32())
+    if y0 >= y1 || x0 >= x1 { return }
+    let (dx, dy) = (b.x - a.x, b.y - a.y)
+    let len = dx * dx + dy * dy
+    let inv = if len < 0.000001 { 0.0f32 } else { 1.0 / len }
+    let w = tile.w.to_u64()
+    let count = (x1 - x0).to_u64()
+    for y in y0..y1 {
+        let py = y.to_f32() + 0.5 - a.y
+        let first = (y - tile.y).to_u64() * w + (x0 - tile.x).to_u64()
+        for k in 0..count {
+            let px = (x0 + k.to_i32()).to_f32() + 0.5 - a.x
+            let t = std.f32.min(1.0, std.f32.max(0.0, (px * dx + py * dy) * inv))
+            let (ex, ey) = (px - dx * t, py - dy * t)
+            let r = a.r + (b.r - a.r) * t
+            let far = r + halo
+            let d2 = ex * ex + ey * ey
+            if d2 > far * far { continue }
+            let d = std.f32.sqrt(d2)
+            let edge = d - r
+            let at = a.at + (b.at - a.at) * t
+            let i = first + k
+            let was = spots[i].edge
+            if was < 100000.0 && at - spots[i].at > 5.0 * r + halo {
+                // The line crosses itself, and the newer part is on top.
+                under[i] = lay(spots[i], under[i], x0 + k.to_i32(), y, halo, scale, colors)
+                was = 1000000.0
+            }
+            if edge >= was { continue }
+            let q = if d < 0.0001 { 0.0f32 } else { 1.0 / d }
+            spots[i] = Spot { edge, r, nx: ex * q, ny: ey * q, tone: a.tone + (b.tone - a.tone) * t, wet: a.wet + (b.wet - a.wet) * t, at }
+        }
+    }
+}
+
+fn unit(x: f32) -> f32 { std.f32.min(1.0, std.f32.max(0.0, x)) }
+fn byte_range(x: f32) -> f32 { std.f32.min(255.0, std.f32.max(0.0, x)) }
+
+/// Lays one pixel of ink over what's there.
+fn lay(s: Spot, o: Laid, x: i32, y: i32, halo: f32, scale: f64, colors: [Tone]) -> Laid {
+    let cover = unit(0.5 - s.edge)
+    let (r, g, b, a): (f32, f32, f32, f32) = (0.0, 0.0, 0.0, 0.0)
+    if cover < 1.0 {
+        // It soaks into what's around it.
+        let soft = unit(1.0 - s.edge / halo)
+        a = 0.2 * soft * soft * soft
+        r = 150.0 * a
+        g = 10.0 * a
+        b = 32.0 * a
+    }
+    if cover > 0.0 {
+        let q = unit(1.0 + s.edge / s.r)
+        let up = std.f32.sqrt(1.0 - q * q)
+        let (nx, ny) = (s.nx * q, s.ny * q)
+        let c = colors[(unit(s.tone) * 256.0).to_u64()]
+        let k = scale.to_f32()
+        let grain = 0.93 + 0.09 * noise(x.to_f32() / (9.0 * k), y.to_f32() / (9.0 * k)) + 0.05 * noise(x.to_f32() / (2.2 * k), y.to_f32() / (2.2 * k))
+        let lit = std.f32.max(0.0, nx * LIGHT_X + ny * LIGHT_Y + up * LIGHT_Z)
+        let body = grain * (1.0 - 0.26 * q * q * q * q * q) * (0.94 + 0.1 * lit)
+        // The light it catches while it's wet.
+        let spec = std.f32.max(0.0, (nx * LIGHT_X + ny * LIGHT_Y + up * (LIGHT_Z + 1.0)) * HALF)
+        let s2 = spec * spec
+        let s4 = s2 * s2
+        let s8 = s4 * s4
+        let s16 = s8 * s8
+        let shine = (s16 * s16 * s16 * 0.62 + s8 * 0.1) * s.wet
+        let (cr, cg, cb) = (c.r * body, c.g * body, c.b * body)
+        cr += (255.0 - cr) * shine
+        cg += (205.0 - cg) * shine
+        cb += (212.0 - cb) * shine
+        let ink = cover * 0.97
+        let rest = 1.0 - ink
+        r = byte_range(cr) * ink + r * rest
+        g = byte_range(cg) * ink + g * rest
+        b = byte_range(cb) * ink + b * rest
+        a = ink + a * rest
+    }
+    let left = 1.0 - a
+    Laid { r: r + o.r * left, g: g + o.g * left, b: b + o.b * left, a: a + o.a * left }
+}
+
+fn noise(x: f32, y: f32) -> f32 {
+    let (x0, y0) = (std.f32.floor(x), std.f32.floor(y))
+    let (ix, iy) = (x0.to_i32(), y0.to_i32())
+    let (fx, fy) = (x - x0, y - y0)
+    fx = fx * fx * (3.0 - 2.0 * fx)
+    fy = fy * fy * (3.0 - 2.0 * fy)
+    let (a, b, c, d) = (scatter(ix, iy), scatter(ix + 1, iy), scatter(ix, iy + 1), scatter(ix + 1, iy + 1))
+    a + (b - a) * fx + (c - a + (a - b - c + d) * fx) * fy
+}
+
+/// A number from 0 to 1 that's always the same for a point, and looks random.
+@overflow(wrap)
+fn scatter(x: i32, y: i32) -> f32 {
+    let h = x.to_u32() * 374761393 + y.to_u32() * 668265263
+    h = (h ^ (h >> 13)) * 1274126177
+    ((h ^ (h >> 16)) & 0xffff).to_f32() / 65535.0
+}

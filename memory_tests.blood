@@ -1,0 +1,54 @@
+namespace pen
+
+fn is_for(all: Vec<Choice>, title: str, want: str) -> bool { recall_talk(all, "chrome", title) == want }
+
+test "a picked conversation is remembered for the right pages" {
+    let all: Vec<Choice> = []
+    remember(mut all, "chrome", "Region map 13 - Sandbox - Google Chrome", "a")
+    assert is_for(all, "Region map 13 - Sandbox - Google Chrome", "a")
+    assert is_for(all, "(3) Region map 13 - Sandbox - Google Chrome", "a")
+    assert is_for(all, "Region map 14 - Sandbox - Google Chrome", "a")
+    assert is_for(all, "Skill map - Sandbox - Google Chrome", "a")
+    assert is_for(all, "Red pen - Google Chrome", "")
+    assert recall_talk(all, "msedge", "Region map 13 - Sandbox - Google Chrome") == ""
+}
+
+test "different choices on one site only count for their own pages" {
+    let all: Vec<Choice> = []
+    remember(mut all, "chrome", "Pull request 101 - Repos - Google Chrome", "a")
+    assert is_for(all, "Pull request 102 - Repos - Google Chrome", "a")
+    remember(mut all, "chrome", "Pull request 102 - Repos - Google Chrome", "b")
+    assert is_for(all, "Pull request 101 - Repos - Google Chrome", "a")
+    assert is_for(all, "Pull request 102 - Repos - Google Chrome", "b")
+    assert is_for(all, "Pull request 103 - Repos - Google Chrome", "")
+    assert is_for(all, "Files - Repos - Google Chrome", "")
+}
+
+test "the last choice counts" {
+    let all: Vec<Choice> = []
+    remember(mut all, "chrome", "Region map 13 - Sandbox - Google Chrome", "a")
+    remember(mut all, "chrome", "Region map 13 - Sandbox - Google Chrome", "c")
+    assert all.len() == 1 && is_for(all, "Region map 14 - Sandbox - Google Chrome", "c")
+}
+
+test "what Edge and editors add doesn't matter" {
+    let all: Vec<Choice> = []
+    remember(mut all, "msedge", "Board and 5 more pages - Personal - Microsoft\u{200b} Edge", "e")
+    assert recall_talk(all, "msedge", "Board - Personal - Microsoft\u{200b} Edge") == "e"
+    assert recall_talk(all, "msedge", "News - Personal - Microsoft\u{200b} Edge") == ""
+    remember(mut all, "msedge", "Home - Payroll - Microsoft\u{200b} Edge", "p")
+    assert recall_talk(all, "msedge", "Home - Public - Microsoft\u{200b} Edge") == ""
+    assert recall_talk(all, "msedge", "Leave - Payroll - Work - Microsoft\u{200b} Edge") == "p"
+    remember(mut all, "Code", "● Card.cs - red-pen - Visual Studio Code", "r")
+    assert recall_talk(all, "Code", "Card.cs - red-pen - Visual Studio Code") == "r"
+    assert recall_talk(all, "Code", "Mark.cs - red-pen - Visual Studio Code") == "r"
+    assert recall_talk(all, "Code", "bar.c - blood-bar - Visual Studio Code") == ""
+    assert recall_talk(all, "Code", "") == ""
+}
+
+test "choices survive being saved" {
+    let all: Vec<Choice> = []
+    remember(mut all, "chrome", "A \"quoted\" page - Site - Google Chrome", "s")
+    let back = std.json.decode<Vec<Choice>>(std.json.encode(all)) catch { std.json.Bad { .. } => [] }
+    assert back.len() == 1 && back[0].title == all[0].title && back[0].session == "s"
+}

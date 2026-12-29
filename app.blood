@@ -1,0 +1,508 @@
+/// Everything the pen knows, and what it does in each turn: take what happened, move its marks along, and draw.
+namespace pen
+
+/// Seconds that the button has to be down before a click becomes a mark, unless the mouse moves.
+const HOLD: f64 = 0.22
+/// How often to listen again after losing touch with OpenCode. Each time waits twice as long, for about a minute in all,
+/// which is enough for an update.
+const MOST_TRIES: u64 = 6
+/// Stands for a recording that's a file, in the try-out.
+const SPEECH: u32 = 0xffffffff
+
+/// The pen button is down.
+struct Press { at: P, since: f64, by_key: bool, drawing: bool = false }
+
+/// The background program that listens to OpenCode.
+struct Ears {
+    job: u32 = 0
+    ready: bool = false
+    since: f64 = 0.0
+    /// It broke off, how often it was started again, and when that's next.
+    gap: bool = false
+    tries: u64 = 0
+    next: f64 = 0.0
+    trouble: str = ""
+}
+
+/// A conversation that's followed, or a helper's, and the one it's for.
+struct Follow { id: str, whose: str }
+/// A picture that's being saved, or copied if it has no path.
+struct Save { task: u64, mark: u64, path: str }
+/// A recording that's being finished, and whose it is.
+struct Take { id: u32, mark: u64, reply: bool }
+
+struct App {
+    /// The folder for settings, the log and the pictures of open marks, and the one for new conversations.
+    home: str = ""
+    folder: str = ""
+    opencode: str = "opencode.exe"
+    hex: str = ""
+    hex_there: bool = false
+    microphone: str = ""
+    colors: Vec<Tone> = []
+    widths: Widths = Widths {}
+    marks: Vec<Mark> = []
+    /// Ink and cards that are on their way out.
+    fading: Vec<Sheet> = []
+    leaving: Vec<Card> = []
+    last_number: u64 = 0
+    press: Option<Press> = .None
+    /// The mark that's being drawn, the one that listens for a reply, and the one whose card the pen button is held on.
+    drawing: u64 = 0
+    replying: u64 = 0
+    held: u64 = 0
+    recording: u32 = 0
+    takes: Vec<Take> = []
+    loud: f64 = 0.0
+    calls: Vec<Call> = []
+    saves: Vec<Save> = []
+    /// Pictures of closed marks, which go once nothing uses them.
+    waste: Vec<(u64, str)> = []
+    /// Recent conversations, when they were asked for, and why that didn't work.
+    talks: Vec<Talk> = []
+    talks_at: f64 = -100.0
+    talks_busy: bool = false
+    talks_wrong: str = ""
+    ears: Ears = Ears {}
+    follow: Vec<Follow> = []
+    taught: Vec<str> = []
+    memory: Vec<Choice> = []
+    /// The keys it has now, and the cards that want Esc, the one that was used last at the end.
+    keys: Vec<u32> = []
+    keen: Vec<u64> = []
+    tracked: f64 = 0.0
+    rest_at: f64 = 0.0
+    paused: bool = false
+    done: bool = false
+    /// The slowest frame while drawing, in seconds.
+    worst: f64 = 0.0
+    /// Only for the try-out: a server, a conversation and a part of the screen of its own, a recording instead of the
+    /// microphone, and whether it forgets which conversations were picked.
+    server: str = ""
+    only_talk: str = ""
+    only: Area = Area {}
+    speech: str = ""
+    forgets: bool = false
+}
+
+fn next_number(mut a: App) -> u64 { a.last_number += 1; a.last_number }
+
+fn random_name() -> str needs { std.sys.Random } {
+    let b = std.sys.Random.bytes(13) catch { std.os.Errno { .. } => std.Vec.filled<u8>(13, 7) }
+    std.enc.hex_str(b)
+}
+
+fn size_of(path: str) -> u64 needs { std.sys.Fs } {
+    let s = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return 0 }
+    s.len
+}
+
+fn log(a: App, text: str) needs { std.sys.Fs } {
+    let path = "${a.home}\\log.txt"
+    let fd = std.sys.Fs.open(path, if size_of(path) > 200000 { .Truncate } else { .Append }) catch { std.sys.IoError { .. } => return }
+    std.sys.Fs.write_all(fd, std.bytes.of_str("$text\n")) catch { std.sys.IoError { .. } => {} }
+    std.sys.Fs.close_quiet(move fd)
+}
+
+fn memory_path(a: App) -> str { "${a.home}\\windows.json" }
+fn keep_memory(a: App) needs { std.sys.Fs } { if !a.forgets { std.sys.Fs.write_atomic(memory_path(a), std.bytes.of_str(std.json.encode(a.memory))) catch { std.sys.IoError { .. } => {} } } }
+
+// ---------------------------------------------------------------- background programs
+
+fn opencode_command(a: App, args: str) -> str { "${a.opencode}\napi\n${if a.server.is_empty() { "" } else { "--server\n${a.server}\n" }}$args" }
+
+/// Asks OpenCode something. `finished` gets the answer.
+fn ask(mut a: App, what: What, args: str, mark: u64, about: str, to: str) needs { Native } { let line = opencode_command(a, args); run(mut a, what, line, mark, about, to) }
+
+fn run(mut a: App, what: What, command: str, mark: u64, about: str, to: str) needs { Native } {
+    a.calls.push(Call { job: Native.job_start(std.bytes.of_str(command), 0), what, mark, about: about.clone(), to: to.clone(), since: Native.now() })
+}
+
+/// Takes the answers that are there.
+fn take_answers(mut a: App, now: f64) needs { World } {
+    let n: u64 = 0
+    while n < a.calls.len() {
+        let state = Native.job_state(a.calls[n].job)
+        let late = now - a.calls[n].since > 30.0
+        if state == JOB_RUNNING && !late { n += 1; continue }
+        let c = a.calls.remove(n) catch { std.NotFound => return }
+        let (out, err) = (printed(c.job, false, false), printed(c.job, true, false))
+        Native.job_drop(c.job)
+        finished(mut a, c, state == JOB_DONE, out, if late { "OpenCode didn't answer." } else { reason_in(out, err) })
+    }
+}
+
+fn finished(mut a: App, c: Call, ok: bool, out: str, why: str) needs { World } {
+    match c.what {
+        .Talks => {
+            a.talks_busy = false
+            a.talks_wrong = if ok { "" } else { why.clone() }
+            if ok { a.talks = if a.only_talk.is_empty() { talks_in(out) } else { [talk_in(out)] } }
+            return
+        }
+        .Known => { if spot(a, c.mark) is .Some(i) { a.marks[i].found = .Some(if ok { talk_in(out) } else { Talk {} }) }; return }
+        .Teach => if ok { a.taught.push(c.to.clone()); return }
+        .Send => { if ok { posted(mut a, c); return }; if c.unwanted { return } }
+        .Unsend => { if !ok && c.alone { ask(mut a, .Halt, halt_args(c.to), 0, "", c.to) }; return }
+        .Writer => { wrote_on(mut a, c, if ok { writer_in(out) } else { "" }); return }
+        .Microphone => { if ok { a.microphone = trim_of(out.trim(), "\"") }; return }
+        .Words => { understood(mut a, c, out, why); return }
+        .Halt => { if !ok { log(a, why) }; return }
+        .CatchWriter => { caught(mut a, c, if ok { out.clone() } else { "" }); return }
+        _ => {}
+    }
+    let .Some(i) = spot(a, c.mark) else { return }
+    if !ok {
+        let mine = a.marks[i].last.id == c.about
+        match c.what {
+            .Reply => if a.marks[i].needs.any({ n => n.id == c.about }) { fail_mark(mut a, c.mark, why, .Need(c.about.clone())) }
+            .Move => fail_mark(mut a, c.mark, why, .Move(Talk { folder: c.to.clone() }))
+            .CatchRunning | .CatchPermissions | .CatchForms | .CatchText => if mine { fail_mark(mut a, c.mark, why, .CatchUp) }
+            .Running | .Send => if mine { fail_mark(mut a, c.mark, why, .Post) }
+            _ => fail_mark(mut a, c.mark, why, .Post)
+        }
+        return
+    }
+    match c.what {
+        .Create => if a.marks[i].step == Step.Create { a.marks[i].found = .Some(talk_in(out)); take_talk(mut a, i, ""); a.marks[i].step = .Choose }
+        .Move => moved_to(mut a, i, talk_in(out))
+        .Running => if a.marks[i].last.id == c.about { a.marks[i].running = .Some(out.contains("\"${c.to}\"")) }
+        .Reply => settled(mut a.marks[i], c.about)
+        _ => caught(mut a, c, out)
+    }
+}
+
+fn fetch_talks(mut a: App) needs { Native } {
+    if a.talks_busy { return }
+    a.talks_busy = true
+    a.talks_wrong = ""
+    a.talks_at = Native.now()
+    let args = if a.only_talk.is_empty() { list_args() } else { find_args(a.only_talk) }
+    ask(mut a, .Talks, args, 0, "", "")
+}
+
+// ---------------------------------------------------------------- listening to OpenCode
+
+fn follow(mut a: App, id: str) { if !a.follow.any({ f => f.id == id }) { a.follow.push(Follow { id: id.clone(), whose: id.clone() }) } }
+
+/// Nothing needs to know about a conversation anymore, unless another mark is in it.
+fn forget(mut a: App, id: str) { if !a.marks.any({ m => m.talk.id == id }) { a.follow.retain { f => f.whose != id } } }
+
+/// Starts listening, if it isn't yet.
+fn listen(mut a: App) needs { Native } {
+    if a.ears.job != 0 { return }
+    a.ears.job = Native.job_start(std.bytes.of_str(opencode_command(a, listen_args())), 1)
+    a.ears.ready = false
+    a.ears.trouble = ""
+    a.ears.since = Native.now()
+}
+
+fn hear_opencode(mut a: App, now: f64) needs { World } {
+    if a.ears.job == 0 {
+        if !a.ears.gap || now < a.ears.next { return }
+        if a.follow.is_empty() { a.ears.gap = false } else { listen(mut a) }
+        return
+    }
+    let running = Native.job_state(a.ears.job) == JOB_RUNNING
+    for line in printed(a.ears.job, false, true).lines() { hear_line(mut a, line) }
+    let late = !a.ears.ready && now - a.ears.since > 20.0
+    if running && !late { return }
+    // It broke off, or never began.
+    Native.job_drop(a.ears.job)
+    a.ears.job = 0
+    let began = a.ears.ready
+    a.ears.ready = false
+    if began {
+        a.ears.gap = !a.follow.is_empty()
+        a.ears.tries = 0
+        a.ears.next = now + 1.0
+        return
+    }
+    a.ears.trouble = if late { "OpenCode didn't answer." } else { "OpenCode didn't start." }
+    if !a.ears.gap { return }
+    a.ears.tries += 1
+    a.ears.next = now + (1u64 << std.num.min(a.ears.tries, 5)).to_f64()
+    if a.ears.tries >= MOST_TRIES { a.ears.gap = false; returned(mut a, false) }
+}
+
+fn hear_line(mut a: App, line: str) needs { World } {
+    if !line.starts_with("data: ") { return }
+    if line.contains("\"server.connected\"") {
+        let gap = a.ears.gap
+        a.ears.ready = true
+        a.ears.gap = false
+        if gap { returned(mut a, true) }
+        return
+    }
+    // Everything in OpenCode comes by here, and most of it isn't worth reading.
+    if !a.follow.any({ f => line.contains(f.id) }) { return }
+    let json = line[6..].clone()
+    let e = std.json.decode<EventLine>(json) catch { std.json.Bad { .. } => return }
+    let from = e.data.sessionID.clone()
+    if e.type == "form.created" { let f = std.json.decode<FormEvent>(json) catch { std.json.Bad { .. } => return }; from = f.data.form.sessionID.clone() }
+    let born = e.type == "session.created"
+    let parent = if !born { from.clone() } else if e.data.parentID is .Some(p) { p.clone() } else { "" }
+    let whose = ""
+    for f in a.follow { if f.id == parent { whose = f.whose.clone() } }
+    if whose.is_empty() { return }
+    if born { a.follow.push(Follow { id: from, whose }) } else { happened(mut a, e, json, whose, whose != from) }
+}
+
+// ---------------------------------------------------------------- the microphone
+
+fn start_voice(mut a: App) needs { Native } {
+    drop_voice(mut a)
+    if !a.hex_there { return }
+    a.recording = if a.speech.is_empty() { Native.voice_start(std.bytes.of_str(a.microphone)) } else { SPEECH }
+}
+
+fn drop_voice(mut a: App) needs { Native } {
+    if a.recording != 0 && a.recording != SPEECH { let none: Vec<u8> = []; Native.voice_take(a.recording, mut none) }
+    a.recording = 0
+}
+
+/// Has Hex turn a recording into text. `understood` gets that.
+fn understand(mut a: App, path: str, mark: u64, to: str) needs { Native } { let line = "${a.hex}\ntranscribe\n$path\n--json"; run(mut a, .Words, line, mark, path, to) }
+
+/// Stops listening, and has Hex turn what was said into text, on this PC. `heard` gets that.
+fn stop_voice(mut a: App, mark: u64, reply: bool) needs { World } {
+    let id = a.recording
+    a.recording = 0
+    if id == 0 { heard(mut a, mark, reply, "", ""); return }
+    if id == SPEECH { let path = a.speech.clone(); understand(mut a, path, mark, if reply { "reply" } else { "" }); return }
+    a.takes.push(Take { id, mark, reply })
+    Native.voice_stop(id)
+}
+
+/// The last bit of a recording is there.
+fn recorded(mut a: App, id: u32) needs { World } {
+    let .Some(n) = a.takes.find_index({ t => t.id == id }) else { return }
+    let t = a.takes.remove(n) catch { std.NotFound => return }
+    let size = Native.voice_size(id)
+    let sound = std.Vec.filled<u8>(std.num.max(size, 0).to_u64(), 0)
+    Native.voice_take(id, mut sound)
+    if size < 0 { heard(mut a, t.mark, t.reply, "", "the microphone didn't open"); return }
+    // Less than a quarter of a second isn't a word.
+    if sound.len() < 8000 { heard(mut a, t.mark, t.reply, "", ""); return }
+    let path = "${a.home}\\voice-${random_name()}.wav"
+    std.sys.Fs.write_atomic(path, wav_of(sound)) catch { std.sys.IoError { .. } => {} }
+    understand(mut a, path, t.mark, if t.reply { "reply" } else { "" })
+}
+
+/// A recording as a file: 16 kHz, 16 bits, one channel.
+fn wav_of(sound: Vec<u8>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let n = sound.len().to_u32()
+    out.push_str("RIFF")
+    out.push_u32_le(36 + n)
+    out.push_str("WAVEfmt ")
+    for v in [16u32, 0x10001, 16000, 32000, 0x100002] { out.push_u32_le(v) }
+    out.push_str("data")
+    out.push_u32_le(n)
+    for b in sound { out.push(b) }
+    out
+}
+
+@derive(std.Json) struct Heard { text: Option<str> = .None, code: str = "" }
+
+fn understood(mut a: App, c: Call, out: str, why: str) needs { World } {
+    let h = std.json.decode<Heard>(out) catch { std.json.Bad { .. } => Heard {} }
+    if h.code == "busy" && Native.now() - c.since < 25.0 {
+        // It still works on what was said just before, so ask again until the time is up.
+        understand(mut a, c.about, c.mark, c.to)
+        let n = a.calls.len() - 1
+        a.calls[n].since = c.since
+        return
+    }
+    if c.about.starts_with(a.home) { delete_file(c.about) }
+    let fine = h.text.is_some() || h.code == "no-speech"
+    if !fine { log(a, "Hex: $out $why") }
+    heard(mut a, c.mark, c.to == "reply", (h.text ?? "").trim(), if fine { "" } else { "Hex couldn't make text of that" })
+}
+
+fn delete_file(path: str) needs { std.sys.Fs } { std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => {} } }
+
+/// Deletes the pictures of closed marks, once nothing uses them anymore.
+fn clear_waste(mut a: App) needs { std.sys.Fs } {
+    let n: u64 = 0
+    while n < a.waste.len() {
+        let id = a.waste[n].0
+        if a.calls.any({ c => c.mark == id && c.what == What.Send }) || a.saves.any({ s => s.mark == id }) { n += 1; continue }
+        delete_file(a.waste[n].1)
+        let _ = a.waste.try_remove(n)
+    }
+}
+
+/// Deletes the pictures and recordings of marks that were still open when it ended.
+fn clear_home(a: App) needs { std.sys.Fs } {
+    let old = std.sys.Fs.list("${a.home}\\marks") catch { std.sys.IoError { .. } => [] }
+    for f in old { if f.name.ends_with(".jpg") { delete_file("${a.home}\\marks\\${f.name}") } }
+    let here = std.sys.Fs.list(a.home) catch { std.sys.IoError { .. } => [] }
+    for f in here { if f.name.starts_with("voice-") { delete_file("${a.home}\\${f.name}") } }
+}
+
+// ---------------------------------------------------------------- the pen button
+
+fn pen_down(mut a: App, at: P, time: f64, by_key: bool) needs { World } {
+    // Windows never told that it came up.
+    let _ = pen_abort(mut a)
+    a.press = .Some(Press { at, since: time, by_key })
+}
+
+/// It isn't a click anymore. On a card it's a reply, and elsewhere a mark.
+fn pen_start(mut a: App) needs { World } {
+    let .Some(p) = a.press.take() else { return }
+    let (x, y) = (p.at.x.to_i32(), p.at.y.to_i32())
+    a.press = .Some(Press { drawing: true, at: p.at, since: p.since, by_key: p.by_key })
+    let on: u64 = 0
+    for m in a.marks { if m.has_card() && m.card.at.has(x, y) { on = m.id } }
+    if on != 0 { hold_card(mut a, on) } else { begin_mark(mut a, p.at, p.since) }
+}
+
+/// Whether the button is down, and whether it's still only a click.
+fn pressing(a: App) -> (bool, bool, P, f64) { if a.press is .Some(p) { (true, !p.drawing, p.at, p.since) } else { (false, false, P { x: 0.0, y: 0.0 }, 0.0) } }
+
+fn pen_move(mut a: App, at: P, time: f64) needs { World } {
+    let (_, click, from, _) = pressing(a)
+    if click && std.f64.abs(at.x - from.x) + std.f64.abs(at.y - from.y) > 9.0 { pen_start(mut a) }
+    if spot(a, a.drawing) is .Some(i) { add_point(mut a.marks[i].ink.stroke, at, time) }
+}
+
+fn pen_up(mut a: App, time: f64) needs { World } {
+    let .Some(p) = a.press.take() else { return }
+    let click = !p.by_key && (!p.drawing || time - p.since < HOLD)
+    if p.drawing { if click { cancel_mark(mut a) } else { end_mark(mut a) } }
+    if click { Native.replay() }
+}
+
+/// Forgets what's being drawn. Returns whether there was anything.
+fn pen_abort(mut a: App) -> bool needs { World } {
+    let .Some(p) = a.press.take() else { return false }
+    if p.drawing { cancel_mark(mut a) }
+    p.drawing
+}
+
+// ---------------------------------------------------------------- keys that cards take
+
+/// Takes the keys that marks and cards need now, and gives the others back. Numbers pick a reply, but only while the
+/// pointer is being used on its card, so typing elsewhere is left alone.
+fn take_keys(mut a: App, now: f64) needs { Native } {
+    let want: Vec<u32> = []
+    let (down, click, _, _) = pressing(a)
+    let keen: Vec<u64> = []
+    for id in a.keen { if spot(a, id) is .Some(i) && wants_esc(a.marks[i].card, now) { keen.push(id) } }
+    for m in a.marks {
+        if !wants_esc(m.card, now) { continue }
+        let used = m.card.used(now)
+        // The one that was used last comes last.
+        if used || m.card.held { keen.retain { id => id != m.id } }
+        if !keen.any({ id => id == m.id }) { keen.push(m.id) }
+        if used && m.card.picked.is_none() { for n in 0..std.num.min(4u64, m.card.view.replies.len()) { want.push(0x31 + n.to_u32()) } }
+    }
+    if (down && !click) || !keen.is_empty() { want.push(KEY_ESC) }
+    a.keen = move keen
+    for k in a.keys { if !want.any({ w => w == k }) { let _ = Native.hotkey(k, 0) } }
+    for k in want { if !a.keys.any({ w => w == k }) { let _ = Native.hotkey(k, 1) } }
+    a.keys = move want
+}
+
+fn wants_esc(c: Card, now: f64) -> bool { c.hwnd != 0 && !c.field.on && (c.used(now) || c.held || now - c.born < 3.5) }
+
+fn key_pressed(mut a: App, key: u32, now: f64) needs { World } {
+    if key == KEY_ESC {
+        // What's being drawn goes first.
+        if pen_abort(mut a) || a.keen.is_empty() { return }
+        let id = a.keen[a.keen.len() - 1]
+        take_back(mut a, id)
+        return
+    }
+    for m in mut a.marks { if m.has_card() && m.card.used(now) { press_reply(mut m.card, (key - 0x31).to_u64(), now) } }
+}
+
+// ---------------------------------------------------------------- a turn
+
+fn flag(on: bool) -> u32 { if on { 1 } else { 0 } }
+
+fn menu(mut a: App, item: u32) needs { World } {
+    if item == 1 { a.paused = !a.paused; let _ = pen_abort(mut a); Native.pause(flag(a.paused)) }
+    if item == 2 { let _ = Native.login(if Native.login(0) == 1 { 2 } else { 1 }) }
+    if item == 3 { a.done = true }
+    Native.tray_ticks(flag(a.paused), Native.login(0))
+}
+
+fn take_event(mut a: App, e: Event) needs { World } {
+    let at = P { x: e.x.to_f64(), y: e.y.to_f64() }
+    match e.kind {
+        EV_PEN_DOWN => pen_down(mut a, at, e.time, e.key == 1)
+        EV_PEN_MOVE => pen_move(mut a, at, e.time)
+        EV_PEN_UP => pen_up(mut a, e.time)
+        EV_PEN_LOST => { let _ = pen_abort(mut a) }
+        EV_LOCK => { let _ = pen_abort(mut a); quiet(mut a) }
+        EV_SCROLL => { let w = Native.window_at(e.x, e.y); for m in mut a.marks { if m.window == w && w != 0 { m.scrolled = true } } }
+        EV_HOTKEY => key_pressed(mut a, e.key, e.time)
+        EV_SAVED => saved(mut a, e.key.to_u64(), e.x != 0)
+        EV_HEARD => recorded(mut a, e.key)
+        EV_MENU => menu(mut a, e.key)
+        _ => for id in ids_of(a) { if spot(a, id) is .Some(i) && e.hwnd != 0 && a.marks[i].card.hwnd == e.hwnd { let act = card_event(mut a.marks[i].card, e); act_on(mut a, id, act) } }
+    }
+}
+
+/// How many milliseconds the app can sleep if nothing happens.
+fn sleep_for(a: App, now: f64) -> u32 {
+    let (down, click, _, since) = pressing(a)
+    if down && click { return std.f64.clamp((since + HOLD - now) * 1000.0 + 1.0, 1.0, 33.0).to_u32() }
+    if !a.marks.is_empty() || !a.fading.is_empty() || !a.leaving.is_empty() || !a.calls.is_empty() || !a.waste.is_empty() { return 33 }
+    if a.ears.job != 0 || a.ears.gap { 1000 } else { FOREVER }
+}
+
+/// Takes what happened, moves everything along and draws a frame. Returns whether the next frame is needed right away.
+fn turn(mut a: App) -> bool needs { World } {
+    let e = Event {}
+    while Native.next(mut e) != 0 { take_event(mut a, e) }
+    let now = Native.now()
+    let (_, click, _, since) = pressing(a)
+    if click && now - since > HOLD { pen_start(mut a) }
+    take_answers(mut a, now)
+    hear_opencode(mut a, now)
+    for id in ids_of(a) { step_mark(mut a, id, now) }
+    if now - a.tracked > 0.03 {
+        a.tracked = now
+        for i in 0..a.marks.len() { track(mut a, i) }
+    }
+    take_keys(mut a, now)
+    Native.scrolls(flag(a.marks.any({ m => m.has_ink() })))
+    clear_waste(mut a)
+    if a.marks.is_empty() && a.ears.job != 0 && now - a.rest_at > 60.0 { Native.job_drop(a.ears.job); a.ears = Ears {} }
+    draw(mut a, now)
+}
+
+fn draw(mut a: App, now: f64) -> bool needs { Native, std.tasks.Tasks } {
+    let voice = if a.recording == 0 { 0.0 } else if a.recording == SPEECH { 0.45 + 0.35 * std.f64.sin(now * 9.0) } else { Native.voice_level().to_f64() }
+    a.loud += (voice - a.loud) * 0.25
+    let busy = false
+    for i in 0..a.marks.len() {
+        if a.marks[i].has_ink() && draw_sheet(mut a.marks[i].ink, now, a.loud, a.colors) { busy = true }
+        if !a.marks[i].has_card() { continue }
+        let taken = if a.marks[i].card.stale || a.marks[i].card.by != a.marks[i].card.placed { taken_for(a, a.marks[i].id) } else { [] }
+        if card_frame(mut a.marks[i].card, taken, mut a.widths, a.loud, now) { busy = true }
+    }
+    let n: u64 = 0
+    while n < a.fading.len() {
+        if draw_sheet(mut a.fading[n], now, 0.0, a.colors) { busy = true; n += 1; continue }
+        Native.close(a.fading[n].hwnd)
+        let _ = a.fading.try_remove(n)
+    }
+    n = 0
+    while n < a.leaving.len() {
+        if now - a.leaving[n].left < FADE + 0.02 { let _ = card_frame(mut a.leaving[n], [], mut a.widths, 0.0, now); busy = true; n += 1; continue }
+        close_card(a.leaving[n])
+        let _ = a.leaving.try_remove(n)
+    }
+    if a.drawing != 0 { a.worst = std.f64.max(a.worst, Native.now() - now) }
+    busy
+}
+
+/// One turn, and then the wait for the next.
+fn go(mut a: App) needs { World } {
+    if turn(mut a) { Native.frame(); Native.wait(0) } else { Native.wait(sleep_for(a, Native.now())) }
+}

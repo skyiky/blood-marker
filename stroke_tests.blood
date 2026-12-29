@@ -1,0 +1,102 @@
+namespace pen
+
+/// Draws a line through these points, moving 6 pixels every 4 ms.
+fn drawn(points: Vec<P>) -> Stroke {
+    let s = Stroke { scale: 2.0 }
+    let time: f64 = 0.0
+    add_point(mut s, points[0], time)
+    for i in 1..points.len() {
+        let (a, b) = (points[i - 1], points[i])
+        let steps = std.num.max(1u64, (b.minus(a).length() / 6.0).to_u64())
+        for k in 1..=steps { time += 0.004; add_point(mut s, a.toward(b, k.to_f64() / steps.to_f64()), time) }
+    }
+    s
+}
+
+/// Part of an ellipse with a hand that trembles, from an angle on for this many turns.
+fn around(turns: f64, wobble: f64) -> Vec<P> {
+    std.Vec.from_fn(120, { i =>
+        let a = 0.7 + i.to_f64() / 119.0 * turns * std.f64.TAU
+        let r = 1.0 + wobble * std.f64.sin(a * 7.0)
+        P { x: 600.0 + 220.0 * r * std.f64.cos(a), y: 400.0 + 110.0 * r * std.f64.sin(a) }
+    })
+}
+
+test "points are evenly spaced whatever the speed" {
+    let s = drawn([P { x: 0.0, y: 0.0 }, P { x: 300.0, y: 0.0 }])
+    assert s.even.len() == 201
+    assert std.f64.abs(s.even[100].x - 150.0) < 0.01
+    assert s.times[200] > s.times[100]
+}
+
+test "a resting hand adds nothing" {
+    let s = Stroke {}
+    for i in 0..50u64 { add_point(mut s, P { x: 10.0 + (i % 2).to_f64(), y: 10.0 }, i.to_f64()) }
+    assert s.even.len() == 1
+}
+
+test "going round something makes a ring, also if it's left open" {
+    for turns in [0.88f64, 1.0, 1.15] {
+        let s = drawn(around(turns, 0.02))
+        finish_stroke(mut s)
+        assert s.closed
+        // Its ends pass each other.
+        let (first, last) = (s.to[0], s.to[s.to.len() - 1])
+        assert turns > 1.0 || first.minus(last).length() < 90.0
+        for p in s.to { let q = P { x: (p.x - 600.0) / 220.0, y: (p.y - 400.0) / 110.0 }; assert q.length() > 0.85 && q.length() < 1.15 }
+    }
+}
+
+test "half a circle isn't a ring" {
+    let s = drawn(around(0.6, 0.0))
+    finish_stroke(mut s)
+    assert !s.closed
+}
+
+test "a trembling line becomes a gentle bow" {
+    let points = std.Vec.from_fn(60, { i => P { x: i.to_f64() * 10.0, y: 100.0 + 3.0 * std.f64.sin(i.to_f64() * 1.7) } })
+    let s = drawn(points)
+    finish_stroke(mut s)
+    assert !s.closed
+    for p in s.to { assert std.f64.abs(p.y - 100.0) < 2.5 }
+}
+
+test "an arrow keeps its corners" {
+    let s = drawn([P { x: 100.0, y: 100.0 }, P { x: 400.0, y: 300.0 }, P { x: 330.0, y: 300.0 }, P { x: 400.0, y: 300.0 }, P { x: 400.0, y: 230.0 }])
+    finish_stroke(mut s)
+    let near = false
+    for p in s.to { if p.minus(P { x: 400.0, y: 300.0 }).length() < 6.0 { near = true } }
+    assert near && !s.closed
+}
+
+test "the ink is thin at both ends and thick in between" {
+    let s = drawn(around(1.0, 0.0))
+    finish_stroke(mut s)
+    let line = settled_line(s, 1.0, 0.0)
+    let n = line.len()
+    assert line[0].r < line[n / 2].r && line[n - 1].r < line[n / 2].r
+    assert line[0].tone == 0.0 && line[n - 1].tone > 0.99
+}
+
+test "ink covers the line and nothing far from it" {
+    provide { std.tasks.PoolTasks } {
+        let s = drawn(around(1.0, 0.0))
+        finish_stroke(mut s)
+        let line = settled_line(s, 1.0, 0.5)
+        let b = bounds_of(line, 2.0)
+        let px = std.Vec.filled<u32>((b.w * b.h).to_u64(), 7)
+        paint_ink(line, b, mut px, b.w.to_u64(), b.x, b.y, 2.0, tones())
+        let d = line[line.len() / 2]
+        let on = px[(((d.y.to_i32() - b.y) * b.w) + d.x.to_i32() - b.x).to_u64()]
+        assert on >> 24 > 240
+        assert (on >> 16) & 255 > 100
+        assert px[((400 - b.y) * b.w + 600 - b.x).to_u64()] == 0
+        assert px[0] == 0
+    }
+}
+
+test "tone runs from deep to bright" {
+    let all = tones()
+    assert all.len() == 257
+    assert all[0].r == 122.0 && all[256].r == 244.0
+}
