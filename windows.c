@@ -332,7 +332,7 @@ static LRESULT CALLBACK tray_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         POINT p;
         GetCursorPos(&p);
         HMENU menu = CreatePopupMenu();
-        static const wchar_t *const kItems[] = {L"Check my words before sending", L"Sound when it starts listening", L"Start with Windows", L"Pause", L"Quit"};
+        static const wchar_t *const kItems[] = {L"Check my words before sending", L"Sounds when listening starts and ends", L"Start with Windows", L"Pause", L"Quit"};
         for (int i = 0; i < 5; i++) {
             if (i == 3) AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
             AppendMenuW(menu, g_ticks >> i & 1 ? MF_CHECKED : 0, (UINT_PTR)i + 1, kItems[i]);

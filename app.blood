@@ -3,6 +3,8 @@ namespace pen
 
 /// Seconds that the button has to be down before a click becomes a mark, unless the mouse moves.
 const HOLD: f64 = 0.22
+/// Most clicks are over by now, so the microphone isn't opened for those.
+const READY: f64 = 0.1
 /// How often to listen again after losing touch with OpenCode. Each time waits twice as long, for about a minute in all,
 /// which is enough for an update.
 const MOST_TRIES: u64 = 6
@@ -52,6 +54,8 @@ struct App {
     replying: u64 = 0
     held: u64 = 0
     recording: u32 = 0
+    /// It began with the button, and may only be a click.
+    early: bool = false
     takes: Vec<Take> = []
     loud: f64 = 0.0
     calls: Vec<Call> = []
@@ -255,15 +259,27 @@ fn hear_line(mut a: App, line: str) needs { World } {
 
 // ---------------------------------------------------------------- the microphone
 
-fn start_voice(mut a: App) needs { Native } {
-    drop_voice(mut a)
-    if !a.hex_there { return }
+/// The pen button is down, so the microphone gets ready while it can still be a click. If it is one, that's forgotten.
+fn ready_voice(mut a: App) needs { Native } {
+    if !a.hex_there || a.recording != 0 { return }
     a.recording = if a.speech.is_empty() { Native.voice_start(std.bytes.of_str(a.microphone)) } else { SPEECH }
+    a.early = true
 }
+
+/// Listens, from when the button went down if that began it.
+fn start_voice(mut a: App) needs { Native } {
+    if !a.early { drop_voice(mut a) }
+    ready_voice(mut a)
+    a.early = false
+    if a.recording != 0 && a.recording != SPEECH { Native.voice_sure(a.recording) }
+}
+
+fn drop_early(mut a: App) needs { Native } { if a.early { drop_voice(mut a) } }
 
 fn drop_voice(mut a: App) needs { Native } {
     if a.recording != 0 && a.recording != SPEECH { let none: Vec<u8> = []; Native.voice_take(a.recording, mut none) }
     a.recording = 0
+    a.early = false
 }
 
 /// Has Hex turn a recording into text. `understood` gets that.
@@ -352,6 +368,8 @@ fn pen_down(mut a: App, at: P, time: f64, by_key: bool) needs { World } {
     // Windows never told that it came up.
     let _ = pen_abort(mut a)
     a.press = .Some(Press { at, since: time, by_key })
+    // This key does nothing else.
+    if by_key { ready_voice(mut a) }
 }
 
 /// It isn't a click anymore. On a card it's a reply, and elsewhere a mark.
@@ -362,6 +380,8 @@ fn pen_start(mut a: App) needs { World } {
     let on: u64 = 0
     for m in a.marks { if m.has_card() && m.card.at.has(x, y) { on = m.id } }
     if on != 0 { hold_card(mut a, on) } else { begin_mark(mut a, p.at, p.since) }
+    // The card may not want it.
+    drop_early(mut a)
 }
 
 /// Whether the button is down, and whether it's still only a click.
@@ -376,6 +396,7 @@ fn pen_move(mut a: App, at: P, time: f64) needs { World } {
 fn pen_up(mut a: App, time: f64) needs { World } {
     let .Some(p) = a.press.take() else { return }
     let click = !p.by_key && (!p.drawing || time - p.since < HOLD)
+    drop_early(mut a)
     if p.drawing { if click { cancel_mark(mut a) } else { end_mark(mut a) } }
     if click { Native.replay() }
 }
@@ -383,6 +404,7 @@ fn pen_up(mut a: App, time: f64) needs { World } {
 /// Forgets what's being drawn. Returns whether there was anything.
 fn pen_abort(mut a: App) -> bool needs { World } {
     let .Some(p) = a.press.take() else { return false }
+    drop_early(mut a)
     if p.drawing { cancel_mark(mut a) }
     p.drawing
 }
@@ -463,7 +485,7 @@ fn take_event(mut a: App, e: Event) needs { World } {
 /// How many milliseconds the app can sleep if nothing happens.
 fn sleep_for(a: App, now: f64) -> u32 {
     let (down, click, _, since) = pressing(a)
-    if down && click { return std.f64.clamp((since + HOLD - now) * 1000.0 + 1.0, 1.0, 33.0).to_u32() }
+    if down && click { let next = if now - since < READY { READY } else { HOLD }; return std.f64.clamp((since + next - now) * 1000.0 + 1.0, 1.0, 33.0).to_u32() }
     if !a.marks.is_empty() || !a.fading.is_empty() || !a.leaving.is_empty() || !a.calls.is_empty() || !a.waste.is_empty() { return 33 }
     if a.ears.job != 0 || a.ears.gap { 1000 } else { FOREVER }
 }
@@ -474,6 +496,7 @@ fn turn(mut a: App) -> bool needs { World } {
     while Native.next(mut e) != 0 { take_event(mut a, e) }
     let now = Native.now()
     let (_, click, _, since) = pressing(a)
+    if click && now - since > READY { ready_voice(mut a) }
     if click && now - since > HOLD { pen_start(mut a) }
     take_answers(mut a, now)
     hear_opencode(mut a, now)

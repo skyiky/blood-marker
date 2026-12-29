@@ -7,7 +7,7 @@ fn try_out(what: str, dir: str, data: str) -> u8 needs { Lab } {
         "card" => save_picture(card_picture(), "$dir\\card.bmp")
         "picture" => save_picture(example_picture(), "$dir\\blood-marker.bmp")
         "speed" => speeds()
-        "sound" => for i in 0..4u64 { Native.voice_try_cue(); let end = Native.now() + 1.0; while Native.now() < end { Native.wait(20) } }
+        "sound" => for i in 0..4u64 { Native.voice_try_cue(); let end = Native.now() + 1.6; while Native.now() < end { Native.wait(20) } }
         "microphone" => std.sys.Stdio.eprintln(microphone(dir, data))
         "marks" | "voice" | "windows" | "needs" | "rough" | "check" | "caps" | "mouse" | "key" => return play(what, dir, data)
         _ => { std.sys.Stdio.eprintln("Choose one of: ink, card, picture, speed, sound, microphone, marks, voice, windows, needs, rough, check, caps, mouse, key"); return 1 }

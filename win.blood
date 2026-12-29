@@ -51,6 +51,7 @@ extern service Native {
     fn voice_cue(on: u32) = "pen_voice_cue"
     fn voice_try_cue() = "pen_voice_try_cue"
     fn voice_start(microphone: [u8]) -> u32 = "pen_voice_start"
+    fn voice_sure(id: u32) = "pen_voice_sure"
     fn voice_level() -> f32 = "pen_voice_level"
     fn voice_stop(id: u32) = "pen_voice_stop"
     fn voice_size(id: u32) -> i64 = "pen_voice_size"

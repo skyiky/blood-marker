@@ -8,7 +8,7 @@ There's no download, so you [build it yourself](#build-and-run). It's a personal
 
 | Do this | To |
 | --- | --- |
-| Hold the pen button, draw, talk while you still hold it, then let go | Ask or tell OpenCode something about what you marked. A sound says when you can talk. |
+| Hold the pen button, draw, talk while you still hold it, then let go | Ask or tell OpenCode something about what you marked. A sound says that it's listening, and another one that it stopped. |
 | Press Enter, or click the arrow | Send what you said. Until then it waits on the card, so you can correct it. To add to it, hold the pen button on the card and talk. |
 | Mark without saying anything | Only open the card, to copy what you marked or ask about it. It goes by itself after a few seconds. |
 | Click the two sheets on the card | Copy what you marked as a plain picture, at any time while the card is open. What a ring goes round is copied without the ring. |
@@ -54,7 +54,7 @@ If Blood or LLVM is somewhere else, change the paths in `dev.ps1`. The build run
 A drop of blood appears among the tray icons. Right-click it to change how the pen works:
 
 - **Check my words before sending:** without this, what you said is sent as soon as you let go.
-- **Sound when it starts listening**
+- **Sounds when listening starts and ends**
 - **Start with Windows**
 - **Pause** and **Quit**
 
@@ -134,10 +134,10 @@ Pictures of each step are saved to `blood-marker-try` in the temp folder, or to 
 | `caps` | Taps and holds Caps Lock, together with F13. Quit the pen first, and leave the mouse alone. |
 | `mouse`, `key` | Uses real mouse and key presses, with the forward button or F13. Quit the pen first. Stops if you move the mouse. |
 | `ink`, `card`, `picture` | Draws test marks, cards, or the picture above |
-| `sound` | Plays the sound that says when you can talk, four times |
+| `sound` | Plays the two sounds for listening, four times |
 | `speed` | Measures how long drawing takes |
 | `microphone` | Records you for four seconds, and says how loud that was and what Hex understood |
 
 ## License
 
-[MIT](LICENSE). The sound is from [Hex](https://github.com/anomalyco/hex), also [MIT](sound/LICENSE).
+[MIT](LICENSE). The sounds are from [Hex](https://github.com/anomalyco/hex), also [MIT](sound/LICENSE).
