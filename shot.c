@@ -23,7 +23,7 @@ typedef struct Shot {
     uint64_t id;
     Area at;
     uint32_t *px;
-    HWND hide[MOST_HIDDEN], show;
+    HWND hide[MOST_HIDDEN + 1], show;
     uint32_t hide_n;
     HANDLE more;
     Task *tasks;
@@ -34,6 +34,7 @@ typedef struct Shot {
 static SRWLOCK g_lock = SRWLOCK_INIT; // guards the list, and the tasks in it
 static Shot *g_shots;
 static Area g_only; // nothing outside of this is ever read, if it's set
+static Draw_screen *g_draw;
 
 // ---------------------------------------------------------------- pictures
 
@@ -145,7 +146,8 @@ static bool to_clipboard(IWICImagingFactory *f, Picture p) {
 
 // ---------------------------------------------------------------- the screen
 
-static bool take(Shot *s) {
+// What it's a picture of. Returns false if that's nothing.
+static bool aim(Shot *s) {
     s->at = (Area){GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN)};
     if (g_only.w > 0) {
         int r = min(s->at.x + s->at.w, g_only.x + g_only.w), b = min(s->at.y + s->at.h, g_only.y + g_only.h);
@@ -153,7 +155,12 @@ static bool take(Shot *s) {
         s->at.w = r - s->at.x;
         s->at.h = b - s->at.y;
     }
-    if (s->at.w <= 0 || s->at.h <= 0) return false;
+    return s->at.w > 0 && s->at.h > 0;
+}
+
+static bool take(Shot *s) {
+    if (g_draw) return s->px != NULL;
+    if (!aim(s)) return false;
     for (uint32_t i = 0; i < s->hide_n; i++) SetWindowDisplayAffinity(s->hide[i], HIDDEN);
     if (s->hide_n) { DwmFlush(); DwmFlush(); }
     HDC screen = GetDC(NULL), dc = CreateCompatibleDC(screen);
@@ -231,6 +238,10 @@ void pen_shot(uint64_t id, const uint64_t *hide, size_t hide_n, uint64_t show) {
     s->show = (HWND)show;
     for (size_t i = 0; i < hide_n && s->hide_n < MOST_HIDDEN; i++) s->hide[s->hide_n++] = (HWND)hide[i];
     s->more = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (g_draw && aim(s) && (s->px = calloc((size_t)s->at.w * s->at.h, 4))) {
+        s->hide[s->hide_n] = s->show;
+        g_draw(&s->at, s->px, s->hide, s->hide_n + 1);
+    }
     AcquireSRWLockExclusive(&g_lock);
     s->next = g_shots;
     g_shots = s;
@@ -282,6 +293,7 @@ void pen_shot_drop(uint64_t id) {
 }
 
 void pen_shot_only(const Area *a) { g_only = *a; }
+void shots_from(Draw_screen *draw) { g_draw = draw; }
 
 // Keeps a window out of pictures until `pen_shot` shows it again.
 void pen_unseen(uint64_t hwnd) { SetWindowDisplayAffinity((HWND)hwnd, HIDDEN); }

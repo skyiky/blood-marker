@@ -35,6 +35,15 @@ double pen_now(void) {
 
 HWND main_window(void) { return g_main; }
 
+// The window with the keyboard. Windows only says so for a desktop that's shown. On another it's one of the app's, if any.
+bool g_apart;
+HWND front_window(void) {
+    if (!g_apart) return GetForegroundWindow();
+    GUITHREADINFO info = {.cbSize = sizeof info};
+    GetGUIThreadInfo(GetWindowThreadProcessId(g_main, NULL), &info);
+    return info.hwndActive;
+}
+
 void start_thread(LPTHREAD_START_ROUTINE run, void *arg) {
     HANDLE t = CreateThread(NULL, 0, run, arg, 0, NULL);
     if (t) CloseHandle(t);
@@ -83,9 +92,6 @@ static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
 }
 
 // ---------------------------------------------------------------- windows
-
-// What a window shows. Windows puts it on the screen together with its transparency.
-typedef struct { HDC dc; HBITMAP bitmap; HGDIOBJ old; uint32_t *px; int w, h; wchar_t high; } Canvas;
 
 static void free_canvas(Canvas *c) {
     if (c->dc) { SelectObject(c->dc, c->old); DeleteObject(c->bitmap); DeleteDC(c->dc); }
@@ -162,7 +168,7 @@ void pen_close(uint64_t h) { DestroyWindow((HWND)h); }
 uint32_t pen_room(uint64_t hwnd, int32_t w, int32_t h) {
     Canvas *c = (Canvas *)GetWindowLongPtrW((HWND)hwnd, GWLP_USERDATA);
     if (!c || (c->w >= w && c->h >= h)) return 0;
-    Canvas n = {.w = max(w, c->w), .h = max(h, c->h), .high = c->high};
+    Canvas n = {.w = max(w, c->w), .h = max(h, c->h), .high = c->high, .alpha = c->alpha};
     BITMAPINFO info = {.bmiHeader = {.biSize = sizeof(BITMAPINFOHEADER), .biWidth = n.w, .biHeight = -n.h, .biPlanes = 1, .biBitCount = 32}};
     n.dc = CreateCompatibleDC(NULL);
     n.bitmap = CreateDIBSection(n.dc, &info, DIB_RGB_COLORS, (void **)&n.px, NULL, 0);
@@ -185,6 +191,7 @@ void pen_place(uint64_t hwnd, const Area *at, uint32_t alpha, const Area *fresh)
     HWND h = (HWND)hwnd;
     Canvas *c = (Canvas *)GetWindowLongPtrW(h, GWLP_USERDATA);
     if (!c || !c->dc || at->w > c->w || at->h > c->h) return;
+    c->alpha = (uint8_t)alpha;
     BLENDFUNCTION blend = {.SourceConstantAlpha = (BYTE)alpha, .AlphaFormat = AC_SRC_ALPHA};
     RECT part = {fresh->x, fresh->y, fresh->x + fresh->w, fresh->y + fresh->h};
     UPDATELAYEREDWINDOWINFO info = {.cbSize = sizeof info, .pptDst = &(POINT){at->x, at->y}, .psize = &(SIZE){at->w, at->h}, .hdcSrc = c->dc, .pptSrc = &(POINT){0}, .pblend = &blend, .dwFlags = ULW_ALPHA, .prcDirty = fresh->w > 0 ? &part : NULL};
@@ -197,7 +204,7 @@ void pen_frame(void) { DwmFlush(); }
 
 // Gives a card the keyboard, or takes it away again. Returns the window that had it.
 uint64_t pen_focus(uint64_t hwnd, uint32_t on) {
-    HWND h = (HWND)hwnd, front = GetForegroundWindow();
+    HWND h = (HWND)hwnd, front = front_window();
     LONG_PTR ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
     SetWindowLongPtrW(h, GWL_EXSTYLE, on ? ex & ~(LONG_PTR)WS_EX_NOACTIVATE : ex | WS_EX_NOACTIVATE);
     if (on) {
@@ -209,7 +216,7 @@ uint64_t pen_focus(uint64_t hwnd, uint32_t on) {
     return (uint64_t)front;
 }
 
-uint64_t pen_foremost(void) { return (uint64_t)GetForegroundWindow(); }
+uint64_t pen_foremost(void) { return (uint64_t)front_window(); }
 
 // Gives the keyboard back to the app that had it.
 void pen_front(uint64_t hwnd) { SetForegroundWindow((HWND)hwnd); }

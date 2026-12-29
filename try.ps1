@@ -1,5 +1,6 @@
 # Tries the pen on a page of its own: .\try.ps1 marks. The README lists what else there is.
-param([string]$what = '', [string]$dir = "$env:TEMP\blood-marker-try")
+# It runs on a desktop that you don't see, unless you add -show.
+param([string]$what = '', [string]$dir = "$env:TEMP\blood-marker-try", [switch]$show)
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force "$dir\data\marks" | Out-Null
 $dir = (Resolve-Path $dir).Path
@@ -28,7 +29,7 @@ $head = [Text.Encoding]::ASCII.GetBytes('RIFF    WAVEfmt ') + (16, 0x10001, 1600
 [IO.File]::WriteAllBytes("$dir\quiet.wav", $head + [byte[]]::new(64000))
 # The tests' own OpenCode gets a password of its own, which both sides find here.
 if (-not $env:OPENCODE_PASSWORD) { $env:OPENCODE_PASSWORD = [guid]::NewGuid().ToString('N') }
-& "$PSScriptRoot\try.exe" $what $dir
+& "$PSScriptRoot\try.exe" $what $dir $(if ($show) { 'show' })
 $code = $LASTEXITCODE
 Add-Type -AssemblyName System.Drawing
 foreach ($name in 'ink', 'card', 'blood-marker') {

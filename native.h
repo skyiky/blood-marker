@@ -20,12 +20,23 @@ typedef struct { uint32_t kind, key; uint64_t hwnd; int32_t x, y; double time; }
 
 typedef struct { int32_t x, y, w, h; } Area;
 
+// What a window shows, in its GWLP_USERDATA. Windows puts it on the screen together with its transparency.
+typedef struct { HDC dc; HBITMAP bitmap; HGDIOBJ old; uint32_t *px; int w, h; wchar_t high; uint8_t alpha; } Canvas;
+
+// Draws what's on the screen in this area, without these windows.
+typedef void Draw_screen(const Area *at, uint32_t *px, const HWND *without, uint32_t n);
+
 // From any thread: something for the app loop, which wakes it if it sleeps.
 void tell(uint32_t kind, uint32_t key, HWND hwnd, int x, int y);
 void wake(void);
 double pen_now(void);
 HWND main_window(void);
+HWND front_window(void);
+extern bool g_apart; // it's on a desktop that isn't shown, in the try-out
 void start_thread(LPTHREAD_START_ROUTINE run, void *arg);
+
+// Has something else draw the screen for pictures, because Windows only draws a desktop that's shown.
+void shots_from(Draw_screen *draw);
 
 int widen(const uint8_t *s, size_t n, wchar_t *out, int cap);
 uint64_t narrow(const wchar_t *w, uint8_t *out, size_t cap);

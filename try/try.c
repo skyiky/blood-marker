@@ -30,11 +30,98 @@ static void paint(HDC dc, RECT all) {
     }
 }
 
+// ---------------------------------------------------------------- a desktop that nobody sees
+
+#define APART L"BloodMarkerTry"
+
+typedef struct { HWND list[64]; int n; } Shown;
+
+static BOOL CALLBACK add_shown(HWND h, LPARAM arg) {
+    Shown *s = (Shown *)arg;
+    DWORD process = 0;
+    GetWindowThreadProcessId(h, &process);
+    if (process == GetCurrentProcessId() && IsWindowVisible(h) && s->n < 64) s->list[s->n++] = h;
+    return TRUE;
+}
+
+// Lays a part of a window's picture over what's below it. Without a canvas it covers that.
+static void lay(const Area *at, uint32_t *px, RECT r, const uint32_t *from, int stride, const Canvas *c) {
+    for (int y = max(r.top, at->y); y < min(r.bottom, at->y + at->h); y++) for (int x = max(r.left, at->x); x < min(r.right, at->x + at->w); x++) {
+        uint32_t top = from[(size_t)(y - r.top) * stride + (x - r.left)], *to = &px[(size_t)(y - at->y) * at->w + (x - at->x)], sum = 0;
+        if (!c) { *to = top; continue; }
+        uint32_t keep = 255 - ((top >> 24) * c->alpha + 127) / 255;
+        for (int k = 0; k < 24; k += 8) sum |= min(255u, ((top >> k & 255) * c->alpha + 127) / 255 + ((*to >> k & 255) * keep + 127) / 255) << k;
+        *to = sum;
+    }
+}
+
+// The try-out's windows as they'd be on a screen, from the lowest to the highest.
+static void draw_apart(const Area *at, uint32_t *px, const HWND *without, uint32_t n) {
+    Shown s = {0};
+    EnumWindows(add_shown, (LPARAM)&s);
+    while (s.n--) {
+        HWND h = s.list[s.n];
+        DWORD unseen = 0;
+        RECT r;
+        wchar_t kind[32] = L"";
+        bool skip = GetWindowDisplayAffinity(h, &unseen) && unseen;
+        for (uint32_t i = 0; i < n; i++) skip = skip || without[i] == h;
+        if (skip || !GetWindowRect(h, &r) || IsRectEmpty(&r)) continue;
+        GetClassNameW(h, kind, 32);
+        if (!wcscmp(kind, L"BloodMarker")) {
+            const Canvas *c = (const Canvas *)GetWindowLongPtrW(h, GWLP_USERDATA);
+            if (c && c->px && r.right - r.left <= c->w && r.bottom - r.top <= c->h) lay(at, px, r, c->px, c->w, c);
+            continue;
+        }
+        BITMAPINFO info = {.bmiHeader = {.biSize = sizeof(BITMAPINFOHEADER), .biWidth = r.right - r.left, .biHeight = r.top - r.bottom, .biPlanes = 1, .biBitCount = 32}};
+        void *from = NULL;
+        HDC dc = CreateCompatibleDC(NULL);
+        HBITMAP b = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &from, NULL, 0);
+        if (b) {
+            HGDIOBJ old = SelectObject(dc, b);
+            PrintWindow(h, dc, 0);
+            GdiFlush();
+            lay(at, px, r, from, r.right - r.left, NULL);
+            SelectObject(dc, old);
+            DeleteObject(b);
+        }
+        DeleteDC(dc);
+    }
+}
+
+// Runs this program again on a desktop of its own, so that it doesn't get in anyone's way. Returns 0 if this is already
+// that one, or else one more than its exit code.
+uint32_t try_apart(void) {
+    wchar_t name[64] = L"", line[4 * TEXT_CAP];
+    GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()), UOI_NAME, name, sizeof name, NULL);
+    if (!wcscmp(name, APART)) { g_apart = true; shots_from(draw_apart); return 0; }
+    HDESK desk = CreateDesktopW(APART, NULL, NULL, 0, GENERIC_ALL, NULL);
+    // It ends with this one.
+    HANDLE job = CreateJobObjectW(NULL, NULL);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = {.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK};
+    SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof limits);
+    STARTUPINFOW start = {.cb = sizeof start, .lpDesktop = (wchar_t *)APART, .dwFlags = STARTF_USESTDHANDLES, .hStdInput = GetStdHandle(STD_INPUT_HANDLE), .hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE), .hStdError = GetStdHandle(STD_ERROR_HANDLE)};
+    PROCESS_INFORMATION p;
+    DWORD code = 1;
+    lstrcpynW(line, GetCommandLineW(), 4 * TEXT_CAP);
+    if (!desk || !CreateProcessW(NULL, line, NULL, NULL, TRUE, CREATE_SUSPENDED, NULL, NULL, &start, &p)) return 2;
+    AssignProcessToJobObject(job, p.hProcess);
+    ResumeThread(p.hThread);
+    WaitForSingleObject(p.hProcess, INFINITE);
+    GetExitCodeProcess(p.hProcess, &code);
+    CloseDesktop(desk);
+    return code + 1;
+}
+
+uint64_t try_front(void) { return (uint64_t)front_window(); }
+
+// ---------------------------------------------------------------- the page
+
 // A dropdown, which closes as they do: once another window gets the keyboard.
 static volatile HWND g_drop;
 static HWND g_front;
 static LRESULT CALLBACK drop_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
-    if (m == WM_TIMER && GetForegroundWindow() != g_front) DestroyWindow(h);
+    if (m == WM_TIMER && front_window() != g_front) DestroyWindow(h);
     if (m == WM_DESTROY) g_drop = NULL;
     if (m == WM_PAINT) {
         PAINTSTRUCT p;
@@ -57,7 +144,7 @@ static void open_drop(bool owned) {
     POINT at = {px(230), px(200)};
     ClientToScreen(g_page, &at);
     RegisterClassExW(&(WNDCLASSEXW){.cbSize = sizeof(WNDCLASSEXW), .lpfnWndProc = drop_proc, .hInstance = me, .lpszClassName = L"BloodMarkerDrop"});
-    g_front = GetForegroundWindow();
+    g_front = front_window();
     g_drop = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"BloodMarkerDrop", L"", WS_POPUP | WS_BORDER, at.x, at.y, px(170), px(120), owned ? g_page : NULL, NULL, me, NULL);
     ShowWindow(g_drop, SW_SHOWNOACTIVATE);
     SetTimer(g_drop, 1, 30, NULL);
@@ -181,7 +268,6 @@ void try_pointer(Area *out) {
     *out = (Area){p.x, p.y, 0, 0};
 }
 
-uint64_t try_front(void) { return (uint64_t)GetForegroundWindow(); }
 
 uint64_t try_memory(void) {
     PROCESS_MEMORY_COUNTERS_EX m = {.cb = sizeof m};

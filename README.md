@@ -124,6 +124,8 @@ The pen is one loop: it takes what happened, moves each mark along, and draws th
 .\try.ps1 marks
 ```
 
+You don't see any of it, because it runs on a Windows desktop of its own that's never shown. Add `-show` to watch it on your screen. Only that checks whether the keyboard goes back to the app that had it. `caps`, `mouse` and `key` always use your screen, because Windows only passes real presses to the desktop you see.
+
 Pictures of each step are saved to `blood-marker-try` in the temp folder, or to a folder you add at the end.
 
 | Name | What it does |
@@ -133,8 +135,8 @@ Pictures of each step are saved to `blood-marker-try` in the temp folder, or to 
 | `windows` | Checks which windows a picked conversation is remembered for |
 | `needs` | Answers permission requests and questions, also when OpenCode gets the answer first |
 | `rough` | Presses Esc and changes the conversation at every possible moment, and restarts OpenCode halfway |
-| `check` | Corrects what was said before it's sent. Takes the keyboard for a moment. |
-| `menu` | Marks something in a dropdown that closes when the card opens. Takes the keyboard for a moment. |
+| `check` | Corrects what was said before it's sent. With `-show` it takes the keyboard for a moment. |
+| `menu` | Marks something in a dropdown that closes when the card opens. With `-show` it takes the keyboard for a moment. |
 | `several` | Makes several marks for one message |
 | `caps` | Taps and holds Caps Lock, together with F13. Quit the pen first, and leave the mouse alone. |
 | `mouse`, `key` | Uses real mouse and key presses, with the forward button or F13. Quit the pen first. Stops if you move the mouse. |

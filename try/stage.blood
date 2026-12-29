@@ -19,6 +19,7 @@ extern service Try {
     fn capitals() -> u32 = "try_capitals"
     fn pointer(mut out: Area) = "try_pointer"
     fn front() -> u64 = "try_front"
+    fn apart() -> u32 = "try_apart"
     fn touched() -> u32 = "pen_touched"
     fn memory() -> u64 = "try_memory"
     fn handles() -> u32 = "try_handles"
@@ -41,6 +42,8 @@ struct Stage {
     /// Where the pointer should still be, and what stopped the test.
     pointer: Area = Area {}
     stopped: str = ""
+    /// It's on your screen, not on a desktop of its own.
+    shown: bool = false
 }
 
 /// What a hand draws: a ring around a point, or a line to the right of it.
@@ -180,9 +183,12 @@ fn slowest(s: Stage) -> str { "slowest frame while drawing ${fixed(s.a.worst * 1
 
 // ---------------------------------------------------------------- the tests
 
-fn play(what: str, dir: str, data: str) -> u8 needs { Lab } {
+fn play(what: str, dir: str, data: str, show: bool) -> u8 needs { Lab } {
+    // Windows only passes real presses to the desktop that's shown.
+    let shown = show || what == "caps" || what == "mouse" || what == "key"
+    if !shown { let code = Try.apart(); if code > 0 { return if code == 1 { 0 } else { 1 } } }
     if Native.begin(std.bytes.of_str("BloodMarkerTry")) == 0 { std.sys.Stdio.eprintln("Another try-out is running."); return 1 }
-    let s = Stage { a: new_app("$dir\\data", dir, data), dir: dir.clone() }
+    let s = Stage { a: new_app("$dir\\data", dir, data), dir: dir.clone(), shown }
     s.a.forgets = true
     s.a.checks = false
     s.a.shy = true
@@ -310,6 +316,7 @@ fn check_test(mut s: Stage) needs { Lab } {
     s.a.checks = true
     s.a.shy = false
     let front = Try.front()
+    if !s.shown { note("only -show checks that the keyboard goes back") }
     draw_mark(mut s, "loud", s.ring(), 0.8, 3.6, "")
     let ok = until(mut s, 6.0, { s => !field_text(s).is_empty() })
     pass(mut s, 1.0)
@@ -329,7 +336,7 @@ fn check_test(mut s: Stage) needs { Lab } {
     look(mut s, "c3-long")
     click(mut s, .Send, 0.0)
     pass(mut s, 0.3)
-    check(mut s, state(s) == "working" && Try.front() == front, "the arrow sends it, and the keyboard goes back")
+    check(mut s, state(s) == "working" && (!s.shown || Try.front() == front), "the arrow sends it${if s.shown { ", and the keyboard goes back" } else { "" }}")
     answered(mut s, "the corrected remark")
     check(mut s, std.text.ascii_lower_str(reads(s)).contains("banana"), "it read the correction: ${reads(s)}")
     s.a.speech = s.speech("brief")
@@ -350,7 +357,7 @@ fn check_test(mut s: Stage) needs { Lab } {
     pass(mut s, 0.5)
     on_card(mut s, EV_KEY, KEY_ESC)
     pass(mut s, 0.5)
-    check(mut s, s.a.marks.is_empty() && Try.front() == front, "Esc throws it away, and the keyboard goes back: ${texts(s)}")
+    check(mut s, s.a.marks.is_empty() && (!s.shown || Try.front() == front), "Esc throws it away${if s.shown { ", and the keyboard goes back" } else { "" }}: ${texts(s)}")
 }
 
 fn cards(s: Stage) -> u64 { s.a.marks.filter({ m => m.has_card() }).len() }
@@ -381,6 +388,7 @@ fn several_test(mut s: Stage) needs { Lab } {
     for c in " I mean: which texts did I mark, in the order I marked them? Only list them.".chars() { on_card(mut s, EV_LETTER, c) }
     on_card(mut s, EV_KEY, KEY_ENTER)
     answered(mut s, "one message")
+    check(mut s, texts(s).contains("1,840"), "the AI could read what's marked")
     pass(mut s, 0.3)
     look(mut s, "n2-answer")
     check(mut s, inks(s) == 3, "the marks stay until it's closed")
