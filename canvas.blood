@@ -28,6 +28,18 @@ fn over(was: u32, c: Color, cover: f32) -> u32 {
     all << 24 | r << 16 | g << 8 | b
 }
 
+/// Lays a picture over another one. In both, a color is multiplied already by how much it covers.
+fn lay_over(mut to: Canvas, from: Canvas, x: i32, y: i32) {
+    for v in 0..from.h { for u in 0..from.w {
+        if x + u < 0 || y + v < 0 || x + u >= to.w || y + v >= to.h { continue }
+        let c = from.px[(v * from.w + u).to_u64()]
+        let i = ((y + v) * to.w + x + u).to_u64()
+        let (was, keep, sum): (u32, u32, u32) = (to.px[i], 255 - (c >> 24), 0)
+        for n in 0..4u32 { sum = sum | std.num.min(255u32, (c >> n * 8 & 255) + ((was >> n * 8 & 255) * keep + 127) / 255) << n * 8 }
+        to.px[i] = sum
+    } }
+}
+
 /// The pixels something covers.
 fn touched(to: Canvas, x0: f64, y0: f64, x1: f64, y1: f64) -> Area {
     area_of(std.f64.floor(x0).to_i32(), std.f64.floor(y0).to_i32(), std.f64.ceil(x1).to_i32(), std.f64.ceil(y1).to_i32()).cut(Area { w: to.w, h: to.h })

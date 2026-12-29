@@ -12,8 +12,9 @@ There's no download, so you [build it yourself](#build-and-run). It's a personal
 | --- | --- |
 | Hold the pen button, draw, talk while you still hold it, then let go | Ask or tell OpenCode something about what you marked. A sound says that it's listening, and another one that it stopped. |
 | Press Enter, or click the arrow | Send what you said. Until then it waits on the card, so you can correct it. To add to it, hold the pen button on the card and talk. |
+| Mark something else while the card waits | Ask about several things at once. You can talk with each mark, and it all goes into the same message. To ask something separate, send or close the first card before you mark. |
 | Mark without saying anything | Only open the card, to copy what you marked or ask about it. It goes by itself after a few seconds. |
-| Click the two sheets on the card | Copy a picture of what you marked, with the mark on it, at any time while the card is open. |
+| Click the two sheets on the card | Copy a picture of what you marked, with the mark on it, at any time while the card is open. Several marks in the same window are in one picture. If they're in different windows, it's the last one. |
 | Click a reply, or point at the card and press its number | Answer |
 | Click the microphone on the card, talk, and click it again | Ask or reply by voice. You can also hold it, or hold the pen button on the card, and let go when you're done. |
 | Type in the card's field | Ask or reply in writing |
@@ -88,7 +89,7 @@ flowchart LR
 
 1. **Pressing the button** takes a picture of the screen before there's ink on it, and starts recording. If you let go within a quarter of a second, both are thrown away, and a side button works as a normal click.
 2. **While you draw**, the line is smoothed behind the pointer. Letting go turns it into its final shape: a ring if you went round something, a gentle curve if it was nearly straight, or else a calmer version of what you drew.
-3. **Letting go** cuts the picture down to the marked window and saves the mark up close and the whole window, or only the window if it's small. Hex turns the recording into text.
+3. **Letting go** cuts the picture down to the marked window and saves the mark up close and the whole window, or only the window if it's small. Marks that share a card each get a picture up close, and one of each window shows them together. Hex turns the recording into text.
 4. **OpenCode gets both** through its own `opencode api` command, which also handles signing in. In the conversation you see your words and the pictures. The AI also gets the window's title, in the pictures' file names. Each conversation gets one hidden instruction: keep answers to a mark short, and end them with up to four replies to pick from.
 5. **The card follows along** by listening to OpenCode's events, and shows what the AI is doing until the answer is there. If OpenCode restarts meanwhile, the card catches up.
 
@@ -134,6 +135,7 @@ Pictures of each step are saved to `blood-marker-try` in the temp folder, or to 
 | `rough` | Presses Esc and changes the conversation at every possible moment, and restarts OpenCode halfway |
 | `check` | Corrects what was said before it's sent. Takes the keyboard for a moment. |
 | `menu` | Marks something in a dropdown that closes when the card opens. Takes the keyboard for a moment. |
+| `several` | Makes several marks for one message |
 | `caps` | Taps and holds Caps Lock, together with F13. Quit the pen first, and leave the mouse alone. |
 | `mouse`, `key` | Uses real mouse and key presses, with the forward button or F13. Quit the pen first. Stops if you move the mouse. |
 | `ink`, `card`, `picture` | Draws test marks, cards, or the picture above |

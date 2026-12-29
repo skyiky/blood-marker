@@ -1,7 +1,7 @@
 /// Talks to OpenCode through its own command, which finds, starts and signs in to it. So this never sees the password.
 namespace pen
 
-const LESSON: str = "A message with pictures whose file names start with \"Blood marker\", or with a line that starts with \"Blood marker:\", comes from a pen that draws on the user's screen. They marked something and said a remark about it. The first picture shows the mark in crimson. If there's a second one, it shows the whole window. The file names end with that window's title.\nThey read your answer on a small card next to the mark, not here. So when you answer such a message, or a short reply that follows one, use one or two short, plain sentences, at most 40 words, without headings, tables or code blocks. Do the work itself as usual.\nIf there's something sensible to do next, end with one last line like this, with one to four replies of at most four words each to pick from:\nReplies: Fix it | Show me the code | Leave it\nLeave that line out if there's nothing to choose."
+const LESSON: str = "A message with pictures whose file names start with \"Blood marker\", or with a line that starts with \"Blood marker:\", comes from a pen that draws on the user's screen. They marked one or more things and said a remark about them. There's a picture of each mark up close, in crimson, in the order they made them: \"mark\", \"mark 2\" and so on in the file names. After those, a picture with \"window\" in its name shows a whole window with all the marks in it. The file names end with the window's title.\nThey read your answer on a small card next to the mark, not here. So when you answer such a message, or a short reply that follows one, use one or two short, plain sentences, at most 40 words, without headings, tables or code blocks. Do the work itself as usual.\nIf there's something sensible to do next, end with one last line like this, with one to four replies of at most four words each to pick from:\nReplies: Fix it | Show me the code | Leave it\nLeave that line out if there's nothing to choose."
 
 /// A conversation. Without an ID it's none.
 struct Talk { id: str = "", title: str = "", folder: str = "", busy: f64 = 0.0 }
@@ -63,9 +63,9 @@ fn halt_args(to: str) -> str { "session.interrupt\n--param\nsessionID=$to" }
 fn writer_args(to: str, id: str) -> str { "session.message.get\n--param\nsessionID=$to\n--param\nmessageID=$id" }
 fn last_args(to: str) -> str { "session.message.list\n--param\nsessionID=$to\n--param\nlimit=1\n--param\norder=desc\n--param\ntype=assistant" }
 
-fn send_args(m: Message, text: str, files: Vec<str>) -> str {
+fn send_args(m: Message, text: str, files: Vec<(str, str)>) -> str {
     let sent: Vec<SentFile> = []
-    for f in files { sent.push(SentFile { uri: file_address(f), name: if sent.is_empty() { "The mark" } else { "The whole window" } }) }
+    for f in files { sent.push(SentFile { uri: file_address(f.0), name: f.1.clone() }) }
     "session.prompt\n--param\nsessionID=${m.to}\n--data\n${std.json.encode(SentMessage { id: m.id.clone(), text: text.clone(), files: move sent })}"
 }
 

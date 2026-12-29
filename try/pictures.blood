@@ -52,18 +52,6 @@ fn some_marks(y: f64) -> Vec<Stroke> {
     ]
 }
 
-/// Lays a picture over another one.
-fn lay_over(mut to: Canvas, from: Canvas, x: i32, y: i32) {
-    for v in 0..from.h { for u in 0..from.w {
-        if x + u < 0 || y + v < 0 || x + u >= to.w || y + v >= to.h { continue }
-        let c = from.px[(v * from.w + u).to_u64()]
-        let i = ((y + v) * to.w + x + u).to_u64()
-        let (was, keep, sum): (u32, u32, u32) = (to.px[i], 255 - (c >> 24), 0)
-        for n in 0..3u32 { sum = sum | std.num.min(255u32, (c >> n * 8 & 255) + ((was >> n * 8 & 255) * keep + 127) / 255) << n * 8 }
-        to.px[i] = sum | 0xff000000
-    } }
-}
-
 fn stamp(line: Vec<Dab>, mut to: Canvas) needs { std.tasks.Tasks } {
     let b = bounds_of(line, S)
     let c = new_canvas(b.w, b.h)

@@ -36,6 +36,16 @@ struct Mark {
     /// It's only a point, which doesn't count unless you said something.
     point: bool = false
     files: Vec<str> = []
+    /// The picture of the whole window, if that's a separate one.
+    wide: str = ""
+    /// The mark whose card this one shares, because that wasn't sent yet, and how many marks that makes.
+    lead: u64 = 0
+    number: u64 = 1
+    /// Marks that share this one's card, and whether to send what's on it once the last one is ready.
+    others: Vec<u64> = []
+    later: bool = false
+    /// Earlier marks that show in the same picture of the window, and how far that had moved since each.
+    with: Vec<(u64, By)> = []
     said: Option<str> = .None
     why: str = ""
     talk: Talk = Talk {}
@@ -103,7 +113,8 @@ fn begin_mark(mut a: App, at: P, time: f64) needs { World } {
     for id in ids_of(a) { if spot(a, id) is .Some(i) && a.marks[i].resting() && a.marks[i].has_card() && !a.marks[i].pointed() { close_mark(mut a, id) } }
     quiet(mut a)
     let (_, scale) = screen_at(at.x.to_i32(), at.y.to_i32())
-    let m = Mark { id: next_number(mut a), scale, ink: new_sheet(at, time, scale) }
+    let lead = unsent(a)
+    let m = Mark { id: next_number(mut a), scale, lead, ink: new_sheet(at, time, scale) }
     Native.shot(m.id, hide, m.ink.hwnd)
     a.drawing = m.id
     a.marks.push(move m)
@@ -111,6 +122,61 @@ fn begin_mark(mut a: App, at: P, time: f64) needs { World } {
     // These take a moment, so they run while you draw.
     fetch_talks(mut a)
     listen(mut a)
+}
+
+/// The mark whose card still waits for you, so that the next mark joins it. If what's said is sent right away, that may
+/// be about to happen while it's still being turned into text.
+fn unsent(a: App) -> u64 {
+    let out: u64 = 0
+    for m in a.marks { if m.has_card() && m.lead == 0 && !m.started && m.trouble.is_empty() && (m.phase == Phase.Ready || (a.checks && m.phase == Phase.Hearing)) { out = m.id } }
+    out
+}
+
+/// Whether a mark is about to join this one.
+fn joining(a: App, id: u64) -> bool { a.marks.any({ m => m.lead == id && !a.marks.any({ o => o.id == id && o.others.any({ k => k == m.id }) }) }) }
+
+/// It gets a card of its own if the one it was going to share was sent or closed meanwhile.
+fn check_lead(mut a: App, i: u64) {
+    let lead = a.marks[i].lead
+    if lead == 0 { return }
+    if spot(a, lead) is .Some(l) { if !a.marks[l].started { return } }
+    a.marks[i].lead = 0
+}
+
+/// A mark is ready, so it joins the one whose card it shares, with what was said.
+fn join_mark(mut a: App, i: u64, l: u64, said: str) needs { World } {
+    let (id, lead) = (a.marks[i].id, a.marks[l].id)
+    a.marks[l].others.push(id)
+    listen_on(mut a.marks[l].card, false, a.marks[i].why)
+    if a.marks[l].close_at > 0.0 { a.marks[l].close_at = Native.now() + 7.0 }
+    // The new picture of the window has those marks too.
+    if !a.marks[i].wide.is_empty() {
+        for w in a.marks[i].with.clone() {
+            let .Some(o) = spot(a, w.0) else { continue }
+            let old = std.mem.replace(mut a.marks[o].wide, "")
+            if old.is_empty() { continue }
+            a.marks[o].files.retain { f => f != old }
+            a.waste.push((w.0, old))
+        }
+    }
+    if said.is_empty() { return }
+    // This wasn't checked yet.
+    a.marks[l].later = false
+    let all = take_said(mut a.marks[l].card, said)
+    if a.checks { draft(mut a, l, all) } else { typed(mut a, lead, all) }
+}
+
+/// The pictures of a mark and those that share its card: each mark up close, and then the windows.
+fn pictures_of(a: App, i: u64) -> Vec<(str, str)> {
+    let list: Vec<u64> = [a.marks[i].id]
+    for id in a.marks[i].others { list.push(id) }
+    let (out, wide): (Vec<(str, str)>, Vec<(str, str)>) = ([], [])
+    for id in list {
+        let .Some(k) = spot(a, id) else { continue }
+        for f in a.marks[k].files { if f == a.marks[k].wide { wide.push((f.clone(), "The whole window")) } else { out.push((f.clone(), if list.len() == 1 { "The mark" } else { "Mark ${a.marks[k].number}" })) } }
+    }
+    for w in wide { out.push(w.clone()) }
+    out
 }
 
 fn cancel_mark(mut a: App) needs { World } {
@@ -167,7 +233,19 @@ fn release_mark(mut a: App, id: u64) needs { World } {
     a.marks[i].area = area
     a.marks[i].line = move line
     a.marks[i].phase = .Hearing
-    if !point { open_card(mut a, i) }
+    check_lead(mut a, i)
+    let lead = a.marks[i].lead
+    if lead == 0 { if !point { open_card(mut a, i) } } else if spot(a, lead) is .Some(l) {
+        a.marks[i].number = 1 + a.marks.filter({ m => m.lead == lead }).len()
+        listen_on(mut a.marks[l].card, false, "listening back")
+        let (popup, with): (u64, Vec<(u64, By)>) = (a.marks[i].popup, [])
+        for o in a.marks {
+            let mine = o.id == lead || (o.lead == lead && o.id != id)
+            // Nothing else may have come in its place since.
+            if mine && window != 0 && o.window == window && o.has_ink() && !o.scrolled && !o.hidden && (o.popup == 0 || o.popup == popup) { with.push((o.id, o.by)) }
+        }
+        a.marks[i].with = move with
+    }
     stop_voice(mut a, id, false)
     save_pictures(mut a, id)
 }
@@ -192,30 +270,47 @@ fn save_pictures(mut a: App, id: u64) needs { World } {
     let y = std.num.clamp(area.middle().y.to_i32() - h / 2, window.y, std.num.max(window.y, window.bottom() - h))
     let close = Area { x, y, w, h }.cut(window)
     let one = close.w.to_f64() * close.h.to_f64() > 0.6 * window.w.to_f64() * window.h.to_f64()
+    let (folder, name, title, number) = ("${a.home}\\marks", random_name(), a.marks[i].title.clone(), a.marks[i].number)
+    // Up close it's by itself, so that it's clear which one it is.
     let ink = ink_of(a.marks[i])
-    let (folder, name, title) = ("${a.home}\\marks", random_name(), a.marks[i].title.clone())
-    save_part(mut a, id, if one { window } else { close }, ink, area, 1568, "$folder\\${picture_name(name, "mark", title)}")
-    if !one { save_part(mut a, id, window, ink, area, 1568, "$folder\\${picture_name(name, "window", title)}") }
+    save_part(mut a, id, if one { window } else { close }, ink, 1568, "$folder\\${picture_name(name, if number == 1 { "mark" } else { "mark $number" }, title)}")
+    if one { return }
+    let all_ink = inks_of(a, i)
+    let wide = "$folder\\${picture_name(name, "window", title)}"
+    a.marks[i].wide = wide.clone()
+    save_part(mut a, id, window, all_ink, 1568, wide)
 }
 
-/// The ink by itself, to lay over a picture. It covers the box that `bounds_of` its line gives.
-fn ink_of(m: Mark) -> Canvas needs { std.tasks.Tasks } {
-    let b = bounds_of(m.line, m.scale)
-    let c = new_canvas(b.w, b.h)
-    paint_ink(m.line, b, mut c.px, b.w.to_u64(), b.x, b.y, m.scale, tones())
-    c
+/// Ink by itself, to lay over a picture, and where on the screen that goes.
+struct Inked { c: Canvas, at: Area }
+
+fn ink_of(m: Mark) -> Inked needs { std.tasks.Tasks } {
+    let at = bounds_of(m.line, m.scale)
+    let c = new_canvas(at.w, at.h)
+    paint_ink(m.line, at, mut c.px, at.w.to_u64(), at.x, at.y, m.scale, tones())
+    Inked { c, at }
 }
 
-/// Saves a part of the screen as it was before the mark, with this ink around the middle of `area`. Without a path it
-/// goes to the clipboard.
-fn save_part(mut a: App, mark: u64, part: Area, ink: Canvas, area: Area, most: u32, path: str) needs { Native } {
+/// The ink of a mark together with that of the earlier ones in its picture.
+fn inks_of(a: App, i: u64) -> Inked needs { std.tasks.Tasks } {
+    let all: Vec<Inked> = []
+    for w in a.marks[i].with { if spot(a, w.0) is .Some(o) { let l = ink_of(a.marks[o]); l.at = l.at.along(w.1); all.push(move l) } }
+    all.push(ink_of(a.marks[i]))
+    let at = Area {}
+    for l in all { at = at.join(l.at) }
+    let c = new_canvas(at.w, at.h)
+    for l in all { lay_over(mut c, l.c, l.at.x - at.x, l.at.y - at.y) }
+    Inked { c, at }
+}
+
+/// Saves a part of the screen as it was before the mark, with this ink on it. Without a path it goes to the clipboard.
+fn save_part(mut a: App, mark: u64, part: Area, ink: Inked, most: u32, path: str) needs { Native } {
     let task = next_number(mut a)
-    let at = area.grown((ink.w - area.w) / 2)
     a.saves.push(Save { task, mark, path: path.clone() })
     if !path.is_empty() && spot(a, mark) is .Some(i) { a.marks[i].files.push(path.clone()) }
     // The try-out leaves the clipboard alone.
     let to = if path.is_empty() && !a.only.empty() { "${a.home}\\copied.jpg" } else { path.clone() }
-    Native.shot_save(mark, task.to_u32(), part, ink.px, if ink.w == 0 { Area {} } else { at }, most, std.bytes.of_str(to))
+    Native.shot_save(mark, task.to_u32(), part, ink.c.px, ink.at, most, std.bytes.of_str(to))
 }
 
 /// A picture was saved or copied.
@@ -227,22 +322,27 @@ fn saved(mut a: App, task: u64, ok: bool) needs { World } {
     if s.path.is_empty() { copied(mut a, s.mark, ok) }
 }
 
-/// What a copy shows: the mark and a bit of what's around it.
+/// What a copy shows: the mark, the earlier ones in its picture, and a bit of what's around them.
 fn snip_of(a: App, m: Mark) -> Area needs { Native } {
-    let all = visible(a)
-    m.area.grown((40.0 * m.scale).to_i32()).cut(m.seen.join(m.area)).cut(all)
+    let (all, area) = (visible(a), m.area)
+    for w in m.with { if spot(a, w.0) is .Some(o) { area = area.join(a.marks[o].area.along(w.1)) } }
+    area.grown((40.0 * m.scale).to_i32()).cut(m.seen.join(m.area)).cut(all)
 }
 
-/// Copies what's marked, with the mark on it.
-fn copy_marked(mut a: App, i: u64) needs { World } {
-    let (id, area, part) = (a.marks[i].id, a.marks[i].area, snip_of(a, a.marks[i]))
-    let ink = ink_of(a.marks[i])
-    save_part(mut a, id, part, ink, area, 0x7fffffff, "")
+/// Copies what's marked, with the marks on it. If they're in several windows, that's the last one.
+fn copy_marked(mut a: App, card: u64) needs { World } {
+    let i = card
+    let n = a.marks[card].others.len()
+    if n > 0 { i = spot(a, a.marks[card].others[n - 1]) ?? card }
+    let (id, part) = (a.marks[i].id, snip_of(a, a.marks[i]))
+    let ink = inks_of(a, i)
+    save_part(mut a, id, part, ink, 0x7fffffff, "")
 }
 
 /// It's on the clipboard, or not. If nothing was said that may be all, so the card doesn't stay for long.
 fn copied(mut a: App, id: u64, ok: bool) needs { Native } {
     let .Some(i) = spot(a, id) else { return }
+    if a.marks[i].lead != 0 { i = spot(a, a.marks[i].lead) ?? i }
     let now = Native.now()
     a.marks[i].card.copied_at = now
     a.marks[i].card.copied = ok
@@ -331,6 +431,8 @@ fn act_on(mut a: App, id: u64, act: Act) needs { World } {
 fn typed(mut a: App, id: u64, text: str) needs { World } {
     let .Some(i) = spot(a, id) else { return }
     if a.replying == id { quiet(mut a) }
+    // Another mark is almost there, and belongs to it.
+    if joining(a, id) { draft(mut a, i, text); a.marks[i].later = true; return }
     if need_now(a.marks[i], Native.now()).is_some() { fill_need(mut a, i, text, .None) } else { say(mut a, i, text) }
 }
 
@@ -466,8 +568,9 @@ fn step_post(mut a: App, i: u64) needs { World } {
     a.marks[i].step = .Rest
     let given = a.marks[i].given
     // The pictures' names say the rest.
-    let text = if given || !a.marks[i].files.is_empty() { a.marks[i].last.text.clone() } else { "${a.marks[i].last.text}\n\nBlood marker: marked in \"${a.marks[i].title}\"" }
-    let args = send_args(a.marks[i].last, text, if given { [] } else { a.marks[i].files.clone() })
+    let files = if given { [] } else { pictures_of(a, i) }
+    let text = if given || !files.is_empty() { a.marks[i].last.text.clone() } else { "${a.marks[i].last.text}\n\nBlood marker: marked in \"${a.marks[i].title}\"" }
+    let args = send_args(a.marks[i].last, text, files)
     let message = a.marks[i].last.id.clone()
     ask(mut a, .Send, args, id, message, to)
     let n = a.calls.len() - 1
@@ -746,9 +849,14 @@ fn refresh(mut m: Mark, now: f64) {
 fn step_mark(mut a: App, id: u64, now: f64) needs { World } {
     let .Some(i) = spot(a, id) else { return }
     if a.marks[i].phase == Phase.Hearing && a.marks[i].said.is_some() && !a.saves.any({ s => s.mark == id }) {
+        check_lead(mut a, i)
+        let lead = a.marks[i].lead
+        // First come first.
+        if lead != 0 && spot(a, lead) is .Some(l) { if a.marks[l].phase != Phase.Ready || a.marks.any({ m => m.lead == lead && m.id < id && m.phase == Phase.Hearing }) { return } }
         let said = a.marks[i].said.take() ?? ""
-        if said.is_empty() && a.marks[i].point { close_mark(mut a, id); return }
-        if a.marks[i].point { open_card(mut a, i) }
+        if said.is_empty() && a.marks[i].point { if spot(a, lead) is .Some(l) { let why = a.marks[i].why.clone(); listen_on(mut a.marks[l].card, false, why) }; close_mark(mut a, id); return }
+        if spot(a, lead) is .Some(l) { a.marks[i].phase = .Ready; keep_snip(a, i); join_mark(mut a, i, l, said); return }
+        if !a.marks[i].has_card() { open_card(mut a, i) }
         a.marks[i].phase = .Ready
         keep_snip(a, i)
         if said.is_empty() { offer_card(mut a, i) } else if !a.checks { say(mut a, i, said) } else {
@@ -758,6 +866,12 @@ fn step_mark(mut a: App, id: u64, now: f64) needs { World } {
         }
     }
     let .Some(i) = spot(a, id) else { return }
+    if a.marks[i].later && !joining(a, id) {
+        a.marks[i].later = false
+        let act = send_field(mut a.marks[i].card)
+        act_on(mut a, id, act)
+        return
+    }
     if a.marks[i].naming {
         // A silent mark says where it would go.
         let got = usual(mut a, i)
@@ -771,11 +885,12 @@ fn step_mark(mut a: App, id: u64, now: f64) needs { World } {
     let .Some(i) = spot(a, id) else { return }
     if a.marks[i].close_at > 0.0 {
         if a.marks[i].started { a.marks[i].close_at = 0.0 }
-        else if a.marks[i].pointed() || a.replying == id || a.marks[i].hearing { a.marks[i].close_at = std.f64.max(a.marks[i].close_at, now + 2.5) }
+        else if a.marks[i].pointed() || a.replying == id || a.marks[i].hearing || joining(a, id) { a.marks[i].close_at = std.f64.max(a.marks[i].close_at, now + 2.5) }
         else if now > a.marks[i].close_at { close_mark(mut a, id); return }
     }
     refresh(mut a.marks[i], now)
-    if a.marks[i].phase != Phase.Drawing { let to = if a.marks[i].hidden { 0.0 } else if a.marks[i].started && !a.marks[i].resting() { WAITING } else { 1.0 }; fade_sheet(mut a.marks[i].ink, to) }
+    let top = spot(a, a.marks[i].lead) ?? i
+    if a.marks[i].phase != Phase.Drawing { let to = if a.marks[i].hidden { 0.0 } else if a.marks[top].started && !a.marks[top].resting() { WAITING } else { 1.0 }; fade_sheet(mut a.marks[i].ink, to) }
 }
 
 /// Ink moves with its window, hides while that's covered, and goes once the page under it has moved.
@@ -834,5 +949,7 @@ fn close_mark(mut a: App, id: u64) needs { World } {
     for f in m.files { a.waste.push((id, f.clone())) }
     forget(mut a, m.talk.id)
     for j in m.joined { close_mark(mut a, j) }
+    // What's still being drawn goes on by itself.
+    for o in ids_of(a) { if spot(a, o) is .Some(k) && a.marks[k].lead == id { if o == a.drawing { a.marks[k].lead = 0 } else { close_mark(mut a, o) } } }
     a.rest_at = Native.now()
 }
