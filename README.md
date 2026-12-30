@@ -156,7 +156,7 @@ The pen is one loop: it takes what happened, moves each mark along, and draws th
 | `talk.blood`, `answer.blood` | What's asked of OpenCode, and reading its answers, questions and permission requests |
 | `memory.blood` | Which conversation you picked for a window |
 | `stroke.blood`, `ink.blood`, `sheet.blood` | The shape of a line, its color and light, and its window |
-| `card.blood`, `tag.blood`, `hand.blood`, `field.blood`, `words.blood`, `canvas.blood` | The card, the badges and their handwriting, its text field, wrapping text, and drawing boxes, shapes and letters |
+| `card.blood`, `tag.blood`, `letters.blood`, `field.blood`, `words.blood`, `canvas.blood` | The card, the badges and their letters, its text field, wrapping text, and drawing boxes, shapes and letters |
 | `win.blood`, `*.c` | What only Windows can do: windows, the mouse button, screen pictures, the microphone, letters, and running programs |
 
 ## Trying it without a mouse
@@ -193,4 +193,4 @@ Pictures of each step are saved to `blood-marker-try` in the temp folder, or to 
 
 ## License
 
-[MIT](LICENSE). The sounds are from [Hex](https://github.com/anomalyco/hex), also [MIT](sound/LICENSE). The download has the licenses of Blood's own parts too.
+[MIT](LICENSE). The sounds are from [Hex](https://github.com/anomalyco/hex), also [MIT](sound/LICENSE). The numbers on the badges are from Noto Serif Display, under the [SIL Open Font License](letters-license.txt). The download has the licenses of Blood's own parts too.
