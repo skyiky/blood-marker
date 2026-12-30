@@ -51,13 +51,11 @@ fn bristle(t: f32, half: f32) -> (f32, f32) {
     (0.0 - half - BEFORE.to_f32() + round + 0.8 * (0.75 * noise(t * 0.8, 1.0) + 0.25 * noise(t * 1.8, 5.0)), half + AFTER.to_f32() + 0.8 - round - 2.7 * (0.74 * noise(t * 0.7, 2.0) + 0.26 * noise(t * 1.6, 6.0)))
 }
 
-/// One short stroke of a flat brush around `mid`, slightly uphill, and a bit rough where it lifts off.
+/// One short stroke of a flat brush around `mid`, a bit rough where it lifts off.
 fn dab_brush(mut to: Canvas, mid: P, half: f64, k: f64, colors: Vec<Tone>) {
-    let (sin, cos): (f32, f32) = (-0.139, 0.99)
     let (scale, broad, h) = (k.to_f32(), BROAD.to_f32(), half.to_f32())
     for v in 0..to.h { for u in 0..to.w {
-        let (x, y) = ((u.to_f32() + 0.5 - mid.x.to_f32()) / scale, (v.to_f32() + 0.5 - mid.y.to_f32()) / scale)
-        let (s, t) = (x * cos + y * sin, y * cos - x * sin)
+        let (s, t) = ((u.to_f32() + 0.5 - mid.x.to_f32()) / scale, (v.to_f32() + 0.5 - mid.y.to_f32()) / scale)
         let (from, to_end) = bristle(t, h)
         // The ends are slanted where bristles differ, so what's left of it is nearer than it looks along the stroke.
         let (from2, to2) = bristle(t + 0.2, h)
@@ -73,7 +71,7 @@ fn dab_brush(mut to: Canvas, mid: P, half: f64, k: f64, colors: Vec<Tone>) {
         let far = (s + h + BEFORE.to_f32()) / (2.0 * h + (BEFORE + AFTER).to_f32())
         let tone = 0.2 + 0.68 * unit(far) + 0.16 * (noise(s * 0.08, t * 1.7 + 20.0) - 0.5)
         let up: f32 = if t < 0.0 { -1.0 } else { 1.0 }
-        let l = lay(Spot { edge, r: 5.0 * scale, nx: (0.0 - sin) * up, ny: cos * up, tone, wet, at: 0.0 }, Laid {}, u, v, halo_of(k), k, colors)
+        let l = lay(Spot { edge, r: 5.0 * scale, nx: 0.0, ny: up, tone, wet, at: 0.0 }, Laid {}, u, v, halo_of(k), k, colors)
         if l.a >= 0.002 { to.px[(v * to.w + u).to_u64()] = ((l.a * 255.0 + 0.5).to_u32() << 24) | ((l.r + 0.5).to_u32() << 16) | ((l.g + 0.5).to_u32() << 8) | (l.b + 0.5).to_u32() }
     } }
 }

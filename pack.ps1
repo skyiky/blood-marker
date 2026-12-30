@@ -15,7 +15,7 @@ New-Item -ItemType Directory "$dir\licenses" | Out-Null
 Copy-Item $exe $dir
 Copy-Item "$PSScriptRoot\LICENSE" "$dir\licenses\Blood Marker.txt"
 Copy-Item "$PSScriptRoot\sound\LICENSE" "$dir\licenses\Hex sounds.txt"
-Copy-Item "$PSScriptRoot\letters-license.txt" "$dir\licenses\Noto Serif Display.txt"
+Copy-Item "$PSScriptRoot\letters-license.txt" "$dir\licenses\OpenMono.txt"
 $blood = "$env:LOCALAPPDATA\Programs\Blood"
 Copy-Item "$blood\LICENSE" "$dir\licenses\Blood.txt"
 Copy-Item "$blood\THIRD-PARTY-NOTICES.md" "$dir\licenses\Blood third-party notices.md"

@@ -193,4 +193,4 @@ Pictures of each step are saved to `blood-marker-try` in the temp folder, or to 
 
 ## License
 
-[MIT](LICENSE). The sounds are from [Hex](https://github.com/anomalyco/hex), also [MIT](sound/LICENSE). The numbers on the badges are from Noto Serif Display, under the [SIL Open Font License](letters-license.txt). The download has the licenses of Blood's own parts too.
+[MIT](LICENSE). The sounds are from [Hex](https://github.com/anomalyco/hex), also [MIT](sound/LICENSE). The numbers on the badges are from [OpenMono](https://github.com/anomalyco/openmono), under the [SIL Open Font License](letters-license.txt). The download has the licenses of Blood's own parts too.
