@@ -115,7 +115,7 @@ fn send_cards(mut a: App, list: Vec<(u64, str)>, from: u64) needs { World } {
         a.marks[i].waits = true
         a.marks[i].told = false
         a.marks[i].news = false
-        a.marks[i].drawn = .None
+        for o in mut a.marks { if card_id(o) == c.0 { o.drawn = .None } }
     }
     if m.cards.is_empty() { return }
     m.text = std.text.join(parts, "\n\n")
@@ -124,7 +124,7 @@ fn send_cards(mut a: App, list: Vec<(u64, str)>, from: u64) needs { World } {
     m.files = pictures_of(a, fresh)
     // The pictures' names say the rest.
     if m.files.is_empty() && !fresh.is_empty() { if spot(a, fresh[0]) is .Some(i) { m.text.push("\n\nBlood marker: marked in \"${a.marks[i].title}\"") } }
-    for id in fresh { if spot(a, id) is .Some(i) { a.marks[i].given = true } }
+    for id in fresh { if spot(a, id) is .Some(i) { a.marks[i].given = true; keep_part(a, i) } }
     a.chat.mail.push(move m)
     start_mail(mut a)
 }
@@ -132,7 +132,7 @@ fn send_cards(mut a: App, list: Vec<(u64, str)>, from: u64) needs { World } {
 /// The marks that the conversation doesn't know yet: those on these cards, and on others that the text refers to.
 fn new_marks(a: App, cards: Vec<u64>, text: str) -> Vec<u64> {
     let named = refs_in(text)
-    a.marks.filter({ m => !m.given && m.phase == Phase.Ready && a.marks.any({ c => c.id == card_id(m) && (cards.any({ id => id == c.id }) || named.any({ r => r.2 == c.number })) }) }).map({ m => m.id })
+    a.marks.filter({ m => !m.given && !m.gone && m.phase == Phase.Ready && a.marks.any({ c => c.id == card_id(m) && (cards.any({ id => id == c.id }) || named.any({ r => r.2 == c.number })) }) }).map({ m => m.id })
 }
 
 /// The pictures of these marks and what they're called: each mark up close, and then the windows.

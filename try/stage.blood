@@ -201,7 +201,7 @@ fn play(what: str, dir: str, data: str, show: bool) -> u8 needs { Lab } {
     check(mut s, !to.is_empty(), "its own OpenCode runs")
     if !to.is_empty() {
         s.a.only_talk = to
-        s.page = Try.page(if what == "marks" || what == "several" || what == "review" || what == "mouse" || what == "key" { 0 } else { 1 })
+        s.page = Try.page(if what == "marks" || what == "several" || what == "review" || what == "erase" || what == "mouse" || what == "key" { 0 } else { 1 })
         pass(mut s, 0.6)
         if bounds_of_window(s.page) is .Some(b) { s.b = b.0 }
         let (_, k) = screen_at(s.b.x, s.b.y)
@@ -220,6 +220,7 @@ fn play(what: str, dir: str, data: str, show: bool) -> u8 needs { Lab } {
             "menu" => menu_test(mut s)
             "several" => several_test(mut s)
             "review" => review_test(mut s)
+            "erase" => erase_test(mut s)
             _ => mouse_test(mut s, what == "key")
         }
         note("${slowest(s)}, ${taken_now()}")
@@ -453,6 +454,62 @@ fn ring_now(mut s: Stage, p: Path, show: str) needs { Lab } {
     draw_mark(mut s, "quiet", p, 0.8, 0.9, show)
     let _ = until(mut s, 6.0, { s => settled_down(s) })
     pass(mut s, 0.3)
+}
+
+/// Points at the number of a mark on the active card and clicks it.
+fn cross_out(mut s: Stage, n: u64, show: str) needs { Lab } {
+    let list = rings_of(s.a, s.a.active)
+    if n >= list.len() { return }
+    let .Some(i) = spot(s.a, list[n]) else { return }
+    let hwnd = s.a.marks[i].ink.tag.hwnd
+    take_event(mut s.a, Event { kind: EV_MOVE, hwnd, x: 5, y: 5, time: Native.now() })
+    pass(mut s, 0.2)
+    if !show.is_empty() { look(mut s, show) }
+    for kind in [EV_DOWN, EV_UP] { take_event(mut s.a, Event { kind, hwnd, x: 5, y: 5, time: Native.now() }) }
+    pass(mut s, 0.5)
+}
+fn labels(s: Stage) -> str { std.text.join(rings_of(s.a, s.a.active).map({ id => if spot(s.a, id) is .Some(i) { label_of(s.a, s.a.marks[i]) } else { "" } }), ", ") }
+
+/// Removes marks in every way.
+fn erase_test(mut s: Stage) needs { Lab } {
+    s.a.checks = true
+    s.a.shy = false
+    let low = Path { at: s.at(26.0, 336.0), w: 56.0 * s.k, h: 3.0 * s.k, turns: 0.0 }
+    ring_now(mut s, s.ring(), "")
+    ring_now(mut s, s.other(), "")
+    ring_now(mut s, low, "")
+    type_on(mut s, "What do these say? Only list them.")
+    cross_out(mut s, 1, "e1-cross")
+    check(mut s, labels(s) == "1a, 1c" && field_text(s).len() > 9, "the cross removes the one in the middle: ${labels(s)}, ${field_text(s)}")
+    cross_out(mut s, 0, "")
+    check(mut s, labels(s) == "1" && cards(s) == 1, "and the first one, and the card stays: ${labels(s)}")
+    let _ = until(mut s, 3.0, { s => s.a.saves.is_empty() })
+    look(mut s, "e2-left")
+    let (card, none): (Vec<u64>, str) = ([s.a.active], "")
+    let list = pictures_of(s.a, new_marks(s.a, card, none))
+    check(mut s, list.len() == 2, "its pictures: ${std.text.join(list.map({ f => f.1.clone() }), ", ")}")
+    for n in 0..list.len() { let px = std.sys.Fs.read(list[n].0) catch { std.sys.IoError { .. } => continue }; std.sys.Fs.write_atomic("${s.dir}\\e-picture-$n.jpg", px) catch { std.sys.IoError { .. } => {} } }
+    cross_out(mut s, 0, "")
+    check(mut s, cards(s) == 1 && inks(s) == 0 && field_text(s).len() > 9, "without any mark the text is still there: ${field_text(s)}")
+    ring_now(mut s, s.ring(), "")
+    ring_now(mut s, s.other(), "")
+    check(mut s, cards(s) == 1 && labels(s) == "1a, 1b", "the next ones go there: ${labels(s)}")
+    press_on(mut s, KEY_Z, true, false)
+    press_on(mut s, KEY_Z, true, false)
+    check(mut s, rings(s) == 0 && field_text(s).len() > 9, "Ctrl+Z removes both, one at a time: ${rings(s)}")
+    ring_now(mut s, s.ring(), "")
+    press_on(mut s, KEY_ENTER, false, false)
+    answered(mut s, "what's left")
+    check(mut s, texts(s).contains("1,840") && !texts(s).contains("billing") && !texts(s).contains("sessions"), "the AI doesn't see the others")
+    press_on(mut s, KEY_TAB, false, false)
+    ring_now(mut s, s.other(), "")
+    cross_out(mut s, 0, "")
+    check(mut s, cards(s) == 1 && s.a.fresh, "a card without text goes with its mark: ${cards(s)}")
+    press_on(mut s, KEY_ESC, false, false)
+    esc(mut s)
+    check(mut s, s.a.marks.is_empty(), "nothing is left")
+    let left = pictures_left(s)
+    check(mut s, left == 0, "$left pictures left")
 }
 
 /// Writes on several cards, sends them as one message, and gets an answer on each.

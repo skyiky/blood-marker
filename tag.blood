@@ -16,6 +16,9 @@ struct Tag {
     scale: f64 = 0.0
     at: Area = Area {}
     alpha: u32 = 0
+    /// The pointer is on it, and it's a cross that removes its mark.
+    pointed: bool = false
+    cross: bool = false
 }
 
 fn badge_wide(text: str, k: f64) -> f64 { std.f64.max(BADGE, 9.0 + 7.4 * text.len().to_f64()) * k }
@@ -50,12 +53,17 @@ fn tag_spot(line: Vec<Dab>, room: Area, k: f64) -> P {
     }
     best
 }
+
 fn tag_area(c: Canvas, mid: P) -> Area { Area { x: std.f64.round(mid.x).to_i32() - c.w / 2, y: std.f64.round(mid.y).to_i32() - c.h / 2, w: c.w, h: c.h } }
 
 /// Shows a tag around this point, or changes it.
 fn put_tag(mut t: Tag, text: str, weak: bool, solid: bool, k: f64, mid: P, alpha: u32) needs { Native } {
     if text.is_empty() || (t.hwnd == 0 && alpha == 0) { return }
-    if t.hwnd == 0 { t.hwnd = Native.window(flag(solid), 0) }
+    if t.hwnd == 0 {
+        t.hwnd = Native.window(flag(solid), 0)
+        // The one at the pointer comes while the screen's picture is still being taken.
+        if !solid { Native.unseen(t.hwnd) }
+    }
     let fresh = t.text != text || t.weak != weak || t.scale != k
     if fresh {
         let c = tag_picture(text, k, rgb(if weak { WEAK_RED } else { RED }))

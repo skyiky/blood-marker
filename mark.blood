@@ -15,6 +15,8 @@ struct Mark {
     /// The mark whose card this one is on, if it's not its own, and which one it is there: 0 for a, 1 for b.
     lead: u64 = 0
     letter: u64 = 0
+    /// You removed it, but its card is still there.
+    gone: bool = false
     /// Its ink. Without a window that's gone.
     ink: Sheet = Sheet {}
     line: Vec<Dab> = []
@@ -42,6 +44,8 @@ struct Mark {
     with: Vec<(u64, By)> = []
     /// The conversation has its pictures.
     given: bool = false
+    /// What was in its card's field when it was drawn, so that Ctrl+Z knows what came last.
+    drawn: Option<str> = .None
     said: Option<str> = .None
     why: str = ""
 
@@ -60,8 +64,8 @@ struct Mark {
     /// Words for it are being turned into text.
     hearing: bool = false
     close_at: f64 = 0.0
-    /// What was in its field when the last mark was drawn on it, so that Ctrl+Z knows what came last.
-    drawn: Option<str> = .None
+    /// How many marks it had so far.
+    letters: u64 = 0
 }
 
 fn Mark.has_card(m: Mark) -> bool { m.card.hwnd != 0 }
@@ -81,7 +85,7 @@ fn ids_of(a: App) -> Vec<u64> { a.marks.map({ m => m.id }) }
 /// The mark whose card a mark is on.
 fn card_id(m: Mark) -> u64 { if m.lead != 0 { m.lead } else { m.id } }
 /// All marks on a card, in the order they were made.
-fn rings_of(a: App, card: u64) -> Vec<u64> { ids_of(a).filter({ id => a.marks.any({ m => m.id == id && card_id(m) == card }) }) }
+fn rings_of(a: App, card: u64) -> Vec<u64> { ids_of(a).filter({ id => a.marks.any({ m => m.id == id && !m.gone && card_id(m) == card }) }) }
 
 /// What's on its ink: the number of its card, with a letter if that has more marks.
 fn label_of(a: App, m: Mark) -> str {
@@ -108,7 +112,8 @@ fn begin_mark(mut a: App, at: P, time: f64) needs { World } {
     quiet(mut a)
     let (_, scale) = screen_at(at.x.to_i32(), at.y.to_i32())
     let lead = taker(a)
-    let m = Mark { id: next_number(mut a), scale, lead, letter: rings_of(a, lead).len(), ink: new_sheet(at, time, scale) }
+    let letter = if spot(a, lead) is .Some(l) { a.marks[l].letters } else { 0 }
+    let m = Mark { id: next_number(mut a), scale, lead, letter, ink: new_sheet(at, time, scale) }
     Native.shot(m.id, hide, m.ink.hwnd)
     a.drawing = m.id
     a.marks.push(move m)
@@ -196,7 +201,7 @@ fn release_mark(mut a: App, id: u64) needs { World } {
     }
     a.marks[i].with = move with
     if a.marks[i].lead != 0 { check_lead(mut a, i) }
-    if spot(a, a.marks[i].lead) is .Some(l) { draw_on(mut a, l, point) } else { number_card(mut a, i); if !point { open_card(mut a, i) } }
+    if spot(a, a.marks[i].lead) is .Some(l) { draw_on(mut a, l, i) } else { number_card(mut a, i); if !point { open_card(mut a, i) } }
     for o in mut a.marks { if o.id != id && o.has_card() && o.card.at.meets(area) { o.card.crowded = true } }
     stop_voice(mut a, id, false)
     save_pictures(mut a, id)
@@ -207,10 +212,8 @@ fn release_mark(mut a: App, id: u64) needs { World } {
 /// Saves the mark up close and, if that leaves much out, the whole window. Nothing outside of the window gets in.
 fn save_pictures(mut a: App, id: u64) needs { World } {
     let .Some(i) = spot(a, id) else { return }
-    let all = visible(a)
     let (k, area) = (a.marks[i].scale, a.marks[i].area)
-    let window = a.marks[i].seen.cut(all)
-    if window.empty() { window = area.grown((150.0 * k).to_i32()).cut(all) }
+    let window = window_part(a, a.marks[i])
     let w = std.f64.max(area.w.to_f64() + 300.0 * k, 700.0 * k).to_i32()
     let h = std.f64.max(area.h.to_f64() + 200.0 * k, 420.0 * k).to_i32()
     // As much around the mark as fits, without looking outside of its window.
@@ -223,11 +226,36 @@ fn save_pictures(mut a: App, id: u64) needs { World } {
     // Up close it's by itself, so that it's clear which one it is.
     let ink = ink_of(a.marks[i])
     save_part(mut a, id, if one { window } else { close }, ink, 1568, "$folder\\${picture_name(name, "$n${letter_name(a.marks[i].letter)}", title)}")
-    if one { return }
-    let all_ink = inks_of(a, i, false)
-    let wide = "$folder\\${picture_name(name, "window", title)}"
-    a.marks[i].wide = wide.clone()
-    save_part(mut a, id, window, all_ink, 1568, wide)
+    if !one { save_wide(mut a, i, name) }
+}
+
+/// The part of the screen with the window under a mark.
+fn window_part(a: App, m: Mark) -> Area needs { Native } {
+    let all = visible(a)
+    let window = m.seen.cut(all)
+    if window.empty() { m.area.grown((150.0 * m.scale).to_i32()).cut(all) } else { window }
+}
+
+/// Saves the whole window with all marks in it.
+fn save_wide(mut a: App, i: u64, name: str) needs { World } {
+    let (id, window, ink) = (a.marks[i].id, window_part(a, a.marks[i]), inks_of(a, i, false))
+    let path = "${a.home}\\marks\\${picture_name(name, "window", a.marks[i].title)}"
+    a.marks[i].wide = path.clone()
+    save_part(mut a, id, window, ink, 1568, path)
+}
+
+/// A mark is gone, so pictures that weren't sent yet are saved again without it.
+fn leave_out(mut a: App, id: u64) needs { World } {
+    for o in ids_of(a) {
+        let .Some(i) = spot(a, o) else { continue }
+        if !a.marks[i].with.any({ w => w.0 == id }) { continue }
+        a.marks[i].with.retain { w => w.0 != id }
+        let old = a.marks[i].wide.clone()
+        if a.marks[i].given || old.is_empty() { continue }
+        a.marks[i].files.retain { f => f != old }
+        a.waste.push((o, old))
+        save_wide(mut a, i, random_name())
+    }
 }
 
 /// Ink by itself, to lay over a picture, and where on the screen that goes.
@@ -248,6 +276,7 @@ fn inks_of(a: App, i: u64, same_card: bool) -> Inked needs { Native, std.tasks.T
     list.push((a.marks[i].id, By {}))
     for w in list {
         let .Some(o) = spot(a, w.0) else { continue }
+        if a.marks[o].gone { continue }
         if same_card && card_id(a.marks[o]) != card_id(a.marks[i]) { continue }
         let l = ink_of(a.marks[o])
         l.at = l.at.along(w.1)
@@ -310,8 +339,11 @@ fn copied(mut a: App, id: u64, ok: bool) needs { Native } {
     if ok && a.marks[i].close_at > 0.0 { a.marks[i].close_at = now + 1.5; if a.marks[i].draft().is_empty() { give_back(mut a.marks[i].card) } }
 }
 
-/// The rest of the screen isn't needed anymore, but this can still be copied.
-fn keep_snip(a: App, i: u64) needs { Native } { Native.shot_keep(a.marks[i].id, snip_of(a, a.marks[i])) }
+/// The rest of the screen isn't needed anymore. The window is until it's sent, and then only what can be copied.
+fn keep_part(a: App, i: u64) needs { Native } {
+    let part = snip_of(a, a.marks[i])
+    Native.shot_keep(a.marks[i].id, if a.marks[i].given { part } else { part.join(window_part(a, a.marks[i])) })
+}
 
 // ---------------------------------------------------------------- what you say
 
@@ -417,6 +449,8 @@ fn close_mark(mut a: App, id: u64) needs { World } {
     if a.held == id { a.held = 0 }
     if a.later == id { a.later = 0 }
     pass_on(mut a, id)
+    // These go too.
+    for o in mut a.marks { if card_id(o) == id { o.with = [] } }
     let .Some(i) = spot(a, id) else { return }
     let unseen = a.marks[i].point && !a.marks[i].has_card()
     drop_ink(mut a, i)
@@ -426,6 +460,7 @@ fn close_mark(mut a: App, id: u64) needs { World } {
     for f in m.files { a.waste.push((id, f.clone())) }
     // Its number can be used again if nobody saw it.
     if unseen && m.number != 0 && m.number == a.count { a.count -= 1 }
+    leave_out(mut a, id)
     for w in mut a.chat.mail { w.cards.retain { c => c != id } }
     a.chat.mail.retain { w => !w.cards.is_empty() }
     // What's still being drawn goes on by itself.

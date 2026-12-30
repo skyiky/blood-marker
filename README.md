@@ -17,6 +17,7 @@ There's no download, so you [build it yourself](#build-and-run). It's a personal
 | Press Tab, or click the + on the card, and then mark | Write a separate remark, on a card of its own |
 | Press Tab or Shift+Tab, click the arrows, a small card, or the number on a mark | Go to another card |
 | Type @ | Refer to another card, or to one of the marks on this one. Pointing at such a name lights up what it means. |
+| Point at the number on a mark, and click the × it becomes | Remove that mark. What you wrote stays, and the next mark goes to the same card. |
 | Press Ctrl+Z | Take back the mark you just made, or else what you typed last |
 | Click a reply, or point at the card and press its number | Answer |
 | Mark something on the same page after an answer | Add it to your reply |
@@ -104,10 +105,10 @@ flowchart LR
 
 ## Privacy
 
-- **What's sent:** your words, the window's title, and the part of the screen where the marked window is. If another window covers some of it, that shows too. The rest of the screen is thrown away right after you let go. OpenCode passes all this on to the AI model that conversation uses, so don't mark anything that model's provider shouldn't see.
+- **What's sent:** your words, the window's title, and the part of the screen where the marked window is. If another window covers some of it, that shows too. The rest of the screen is thrown away right after you let go, and marks you remove before sending are left out. OpenCode passes all this on to the AI model that conversation uses, so don't mark anything that model's provider shouldn't see.
 - **What isn't sent:** your voice. Hex turns it into text on your PC.
 - **Keys:** if Caps Lock is a pen button, Windows tells the pen about every key you press. It ignores and never keeps any but Caps Lock.
-- **What's kept while a card is open:** its pictures, in `%LOCALAPPDATA%\BloodMarker\marks`. They're deleted when it closes. What the copy button copies is only kept in memory until then. Recordings are deleted as soon as they're text.
+- **What's kept while a card is open:** its pictures, in `%LOCALAPPDATA%\BloodMarker\marks`. They're deleted when it closes. Until you send it, the picture of the window is also kept in memory. After that it's only what the copy button copies. Recordings are deleted as soon as they're text.
 - **What stays:** OpenCode keeps the pictures it was sent as part of the conversation. The titles of windows you picked a conversation for are in `windows.json` in the same folder. To forget them, quit the pen and delete that file. Errors go to `log.txt`.
 
 ## Files
@@ -150,6 +151,7 @@ Pictures of each step are saved to `blood-marker-try` in the temp folder, or to 
 | `menu` | Marks something in a dropdown that closes when the card opens. With `-show` it takes the keyboard for a moment. |
 | `several` | Makes several marks on one card |
 | `review` | Writes on several cards, sends them together, replies to two of them, and closes them. With `-show` it takes the keyboard. |
+| `erase` | Removes marks in every way. With `-show` it takes the keyboard. |
 | `caps` | Taps and holds Caps Lock, together with F13. Quit the pen first, and leave the mouse alone. |
 | `mouse`, `key` | Uses real mouse and key presses, with the forward button or F13. Quit the pen first. Stops if you move the mouse. |
 | `ink`, `card`, `picture` | Draws test marks, cards, or the picture above |

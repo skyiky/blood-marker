@@ -31,10 +31,10 @@ fn check_lead(mut a: App, i: u64) {
 }
 
 /// A card got another mark.
-fn draw_on(mut a: App, l: u64, point: bool) {
+fn draw_on(mut a: App, l: u64, i: u64) {
     listen_on(mut a.marks[l].card, false, "listening back")
-    if point { return }
-    a.marks[l].drawn = .Some(a.marks[l].card.field.text.clone())
+    a.marks[l].letters += 1
+    if !a.marks[i].point { a.marks[i].drawn = .Some(a.marks[l].card.field.text.clone()) }
 }
 
 fn number_card(mut a: App, i: u64) {
@@ -42,6 +42,7 @@ fn number_card(mut a: App, i: u64) {
     if a.marks.len() == 1 { a.count = 0 }
     a.count += 1
     a.marks[i].number = a.count
+    a.marks[i].letters = 1
     if a.chat.title.is_empty() && a.chat.program.is_empty() { a.chat.title = a.marks[i].title.clone(); a.chat.program = a.marks[i].program.clone(); a.chat.naming = true }
 }
 
@@ -104,6 +105,7 @@ fn pass_on(mut a: App, id: u64) needs { World } {
 /// Closes everything. OpenCode carries on with what it has.
 fn close_all(mut a: App) needs { World } {
     a.active = 0
+    for m in mut a.marks { m.with = [] }
     for id in cards_of(a) { close_mark(mut a, id) }
 }
 
@@ -122,20 +124,55 @@ fn end_review(mut a: App) needs { World } {
 fn undo(mut a: App, id: u64) needs { World } {
     let .Some(i) = spot(a, id) else { return }
     let list = rings_of(a, id)
-    let last = a.marks[i].drawn is .Some(t) && t == a.marks[i].card.field.text
-    if last && list.len() > 1 { a.marks[i].drawn = .None; close_mark(mut a, list[list.len() - 1]); return }
-    if last && !a.marks[i].started && a.marks[i].draft().is_empty() {
-        let n = a.marks[i].number
-        close_mark(mut a, id)
+    if !list.is_empty() && spot(a, list[list.len() - 1]) is .Some(k) {
+        if a.marks[k].drawn is .Some(t) && t == a.marks[i].card.field.text { let last = a.marks[k].id; erase(mut a, last); return }
+    }
+    if a.marks[i].card.answerable() && is_active(a, id) { field_key(mut a.marks[i].card.field, KEY_Z, true, false); a.marks[i].card.stale = true }
+}
+
+/// Removes a mark. Its card stays if there's anything else on it, and the next mark goes there.
+fn erase(mut a: App, id: u64) needs { World } {
+    let .Some(i) = spot(a, id) else { return }
+    let card = card_id(a.marks[i])
+    let .Some(c) = spot(a, card) else { return }
+    if a.marks[c].waits { return }
+    if rings_of(a, card).len() < 2 && !a.marks[c].started && a.marks[c].draft().is_empty() {
+        let n = a.marks[c].number
+        close_mark(mut a, card)
         if a.marks.is_empty() { return }
         // The next mark opens it again.
         if n == a.count { a.count -= 1 }
         a.fresh = true
         return
     }
-    if a.marks[i].card.answerable() && is_active(a, id) { field_key(mut a.marks[i].card.field, KEY_Z, true, false); a.marks[i].card.stale = true }
+    // Its letter can be used again if it's the last one and the AI doesn't know it.
+    if !a.marks[i].given && a.marks[i].letter + 1 == a.marks[c].letters { a.marks[c].letters -= 1 }
+    if rings_of(a, card).len() < 2 && !a.marks[c].started { a.marks[c].letters = 0 }
+    if id != card { close_mark(mut a, id); return }
+    drop_ink(mut a, i)
+    a.marks[i].gone = true
+    a.marks[i].wide = ""
+    let files = std.mem.replace(mut a.marks[i].files, [])
+    for f in files { a.waste.push((id, f.clone())) }
+    Native.shot_drop(id)
+    leave_out(mut a, id)
 }
 
+/// The number on a mark. On the active card it becomes a cross that removes the mark, and otherwise it opens the card.
+fn tag_event(mut a: App, id: u64, kind: u32) needs { World } {
+    let .Some(i) = spot(a, id) else { return }
+    let card = card_id(a.marks[i])
+    match kind {
+        EV_MOVE => {
+            Native.cursor(1)
+            // Not right after the click that opened the card.
+            if !a.marks[i].ink.tag.pointed { let waits = a.marks.any({ m => m.id == card && m.waits }); a.marks[i].ink.tag.pointed = true; a.marks[i].ink.tag.cross = is_active(a, card) && !waits }
+        }
+        EV_LEAVE => { a.marks[i].ink.tag.pointed = false; a.marks[i].ink.tag.cross = false }
+        EV_UP => if a.marks[i].ink.tag.cross { erase(mut a, id) } else { activate(mut a, card, true) }
+        _ => {}
+    }
+}
 // ---------------------------------------------------------------- what's done on a card
 
 fn act_on(mut a: App, id: u64, act: Act) needs { World } {
@@ -254,7 +291,7 @@ fn line_of(m: Mark, v: View) -> (str, bool) {
 fn names_for(a: App, id: u64) -> Vec<Name> {
     let out: Vec<Name> = []
     for m in a.marks { if m.has_card() && m.id != id { out.push(Name { name: "${m.number}", about: if !m.draft().is_empty() { m.draft() } else if m.asked.is_empty() { "no text yet" } else { m.asked.clone() } }) } }
-    for m in a.marks { if m.number != 0 || m.lead != 0 { let label = label_of(a, m); if !is_digit(label.byte(std.num.max(1u64, label.len()) - 1)) { out.push(Name { name: label, about: "only this circle" }) } } }
+    for m in a.marks { if !m.gone && (m.number != 0 || m.lead != 0) { let label = label_of(a, m); if !is_digit(label.byte(std.num.max(1u64, label.len()) - 1)) { out.push(Name { name: label, about: "only this circle" }) } } }
     out
 }
 
@@ -309,7 +346,7 @@ fn step_mark(mut a: App, id: u64, now: f64) needs { World } {
         if spot(a, a.marks[i].lead) is .Some(l) { listen_on(mut a.marks[l].card, false, why) }
         if said.is_empty() && point { close_mark(mut a, id); return }
         a.marks[i].phase = .Ready
-        keep_snip(a, i)
+        keep_part(a, i)
         if a.marks[i].lead == 0 {
             if !a.marks[i].has_card() { open_card(mut a, i) }
             listen_on(mut a.marks[i].card, false, why)
@@ -339,7 +376,7 @@ fn step_ink(mut a: App) {
         let aside = !is_active(a, card) && a.marks.any({ m => m.id == card && m.has_card() })
         let waits = a.marks.any({ m => m.id == card && m.waits }) && a.chat.trouble.is_empty()
         let to = if a.marks[i].hidden { 0.0 } else if !lit.is_empty() { if lit.any({ l => l == id }) { 1.0 } else { 0.3 } } else if aside { ASIDE } else if waits { WAITING } else { 1.0 }
-        let label = label_of(a, a.marks[i])
+        let label = if a.marks[i].ink.tag.cross { "×" } else { label_of(a, a.marks[i]) }
         fade_sheet(mut a.marks[i].ink, to)
         a.marks[i].ink.label = move label
         a.marks[i].ink.weak = aside && !lit.any({ l => l == id })
@@ -351,8 +388,7 @@ fn draw_tip(mut a: App, now: f64) -> bool needs { Native } {
     let text = ""
     if (a.fresh || a.drawing != 0) && !cards_of(a).is_empty() {
         let lead = if spot(a, a.drawing) is .Some(i) { a.marks[i].lead } else { taker(a) }
-        let n = rings_of(a, lead).filter({ id => id != a.drawing }).len()
-        text = if spot(a, lead) is .Some(l) { "${a.marks[l].number}${letter_name(n)}" } else { "${a.count + 1}" }
+        text = if spot(a, lead) is .Some(l) { "${a.marks[l].number}${letter_name(a.marks[l].letters)}" } else { "${a.count + 1}" }
     }
     if text.is_empty() { close_tag(mut a.tip); return false }
     let at = Area {}

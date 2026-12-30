@@ -496,11 +496,7 @@ fn take_event(mut a: App, e: Event) needs { World } {
             let .Some(i) = spot(a, id) else { continue }
             if e.hwnd == 0 { continue }
             if a.marks[i].card.hwnd == e.hwnd { let act = card_event(mut a.marks[i].card, e); act_on(mut a, id, act) }
-            // A number on the ink opens its card.
-            else if a.marks[i].ink.tag.hwnd == e.hwnd {
-                if e.kind == EV_MOVE { Native.cursor(1) }
-                if e.kind == EV_UP { let card = card_id(a.marks[i]); activate(mut a, card, true) }
-            }
+            else if a.marks[i].ink.tag.hwnd == e.hwnd { tag_event(mut a, id, e.kind) }
         }
     }
 }
