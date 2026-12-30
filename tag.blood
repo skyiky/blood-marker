@@ -1,12 +1,13 @@
-/// The number of a card: on its ink, on the card itself and in pictures.
+/// The badge with the number of a card: on its ink, on the card itself and in pictures.
 namespace pen
 
-/// What red and black become on a card that isn't the active one.
-const WEAK_RED: u32 = 0xa9485a
+/// What black becomes on a card that isn't the active one.
 const WEAK_TOP: u32 = 0x37292d
 const WEAK_BOTTOM: u32 = 0x2c2124
 const WEAK_TEXT: u32 = 0xb3a4a8
+/// How tall a badge is, and how large the writing on it.
 const BADGE: f64 = 20.0
+const HAND: f64 = 0.74
 
 /// A small window with the number of a mark, which you can click.
 struct Tag {
@@ -21,26 +22,32 @@ struct Tag {
     cross: bool = false
 }
 
-fn badge_wide(text: str, k: f64) -> f64 { std.f64.max(BADGE, 9.0 + 7.4 * text.len().to_f64()) * k }
+fn badge_wide(text: str, k: f64) -> f64 { std.f64.max(BADGE, 11.0 + hand_wide(text) * HAND) * k }
 
-/// A number in a red pill. `x` and `y` are its corner.
-fn draw_badge(mut to: Canvas, text: str, x: f64, y: f64, k: f64, color: Color) needs { Native } {
-    let (w, h, size) = (badge_wide(text, k), BADGE * k, 11.5 * k)
-    draw_box(mut to, x, y, w, h, h / 2.0, 0.0, color, color)
-    let wide = Native.text_width(text, BOLD, size.to_f32()).to_f64()
-    draw_text(mut to, text, BOLD, size, x + (w - wide) / 2.0, base_in(y, h, size), Area { w: to.w, h: to.h }, rgb(WHITE))
+/// A bead of the pen's ink with a number written on it. `x` and `y` are its corner, and its glow reaches a bit further.
+fn draw_badge(mut to: Canvas, text: str, x: f64, y: f64, k: f64, weak: bool, bright: f64) needs { std.tasks.Tasks } {
+    let (r, w) = (BADGE * k / 2.0, badge_wide(text, k))
+    let bead: Vec<Dab> = [bead_dab(x + r, y + r, r, 0.42), bead_dab(x + w - r, y + r, r, 0.54)]
+    let at = bounds_of(bead, k)
+    let c = new_canvas(at.w, at.h)
+    paint_ink(bead, at, mut c.px, at.w.to_u64(), at.x, at.y, k, if weak { weak_tones() } else { tones() })
+    write_hand(mut c, text, P { x: x + w / 2.0 - at.x.to_f64(), y: y + r - at.y.to_f64() }, HAND * k, 0.95 * k, rgb(if weak { 0xf3dce0 } else { 0xfff0f2 }))
+    if bright < 1.0 { for i in 0..c.px.len() { let (p, sum) = (c.px[i], 0u32); for n in 0..4u32 { sum = sum | ((p >> n * 8 & 255).to_f64() * bright).to_u32() << n * 8 }; c.px[i] = sum } }
+    lay_over(mut to, c, at.x, at.y)
 }
 
-/// The same with a white rim, so that it stands out on anything.
-fn tag_picture(text: str, k: f64, color: Color) -> Canvas needs { Native } {
-    let rim = 2.0 * k
-    let (w, h) = (badge_wide(text, k) + 2.0 * rim, BADGE * k + 2.0 * rim)
-    let c = new_canvas(std.f64.ceil(w).to_i32(), std.f64.ceil(h).to_i32())
-    draw_box(mut c, 0.0, 0.0, w, h, h / 2.0, 0.0, rgb(WHITE), rgb(WHITE))
-    draw_badge(mut c, text, rim, rim, k, color)
+fn bead_dab(x: f64, y: f64, r: f64, tone: f64) -> Dab { Dab { x: x.to_f32(), y: y.to_f32(), r: r.to_f32(), tone: tone.to_f32(), wet: 0.5, at: 0.0 } }
+
+/// The ink's colors for a card that isn't the active one.
+fn weak_tones() -> Vec<Tone> { tones().map({ t => Tone { r: 0.45 * t.r + 76.0, g: 0.45 * t.g + 40.0, b: 0.45 * t.b + 45.0 } }) }
+
+/// A badge by itself, with room for its glow.
+fn tag_picture(text: str, k: f64, weak: bool) -> Canvas needs { std.tasks.Tasks } {
+    let room = std.f64.ceil(7.0 * k)
+    let c = new_canvas((std.f64.ceil(badge_wide(text, k)) + 2.0 * room).to_i32(), (std.f64.ceil(BADGE * k) + 2.0 * room).to_i32())
+    draw_badge(mut c, text, room, room, k, weak, 1.0)
     c
 }
-
 /// Where it goes on a line: at the point that's nearest to the upper left and where it fits into the window.
 fn tag_spot(line: Vec<Dab>, room: Area, k: f64) -> P {
     let (best, least): (P, f64) = (P {}, 1.0e12)
@@ -57,13 +64,13 @@ fn tag_spot(line: Vec<Dab>, room: Area, k: f64) -> P {
 fn tag_area(c: Canvas, mid: P) -> Area { Area { x: std.f64.round(mid.x).to_i32() - c.w / 2, y: std.f64.round(mid.y).to_i32() - c.h / 2, w: c.w, h: c.h } }
 
 /// Shows a tag around this point, or changes it.
-fn put_tag(mut t: Tag, text: str, weak: bool, k: f64, mid: P, alpha: u32) needs { Native } {
+fn put_tag(mut t: Tag, text: str, weak: bool, k: f64, mid: P, alpha: u32) needs { Native, std.tasks.Tasks } {
     if text.is_empty() || (t.hwnd == 0 && alpha == 0) { return }
     if t.hwnd == 0 { t.hwnd = Native.window(1, 0) }
 
     let fresh = t.text != text || t.weak != weak || t.scale != k
     if fresh {
-        let c = tag_picture(text, k, rgb(if weak { WEAK_RED } else { RED }))
+        let c = tag_picture(text, k, weak)
         let _ = Native.room(t.hwnd, c.w, c.h)
         Native.draw(t.hwnd, c.px, c.w.to_u64(), Area { w: c.w, h: c.h })
         t.at = tag_area(c, mid)

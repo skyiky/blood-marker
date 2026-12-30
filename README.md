@@ -125,7 +125,7 @@ The pen is one loop: it takes what happened, moves each mark along, and draws th
 | `talk.blood`, `answer.blood` | What's asked of OpenCode, and reading its answers, questions and permission requests |
 | `memory.blood` | Which conversation you picked for a window |
 | `stroke.blood`, `ink.blood`, `sheet.blood` | The shape of a line, its color and light, and its window |
-| `card.blood`, `tag.blood`, `field.blood`, `words.blood`, `canvas.blood` | The card, the numbers, its text field, wrapping text, and drawing boxes, shapes and letters |
+| `card.blood`, `tag.blood`, `hand.blood`, `field.blood`, `words.blood`, `canvas.blood` | The card, the badges and their handwriting, its text field, wrapping text, and drawing boxes, shapes and letters |
 | `win.blood`, `*.c` | What only Windows can do: windows, the mouse button, screen pictures, the microphone, letters, and running programs |
 
 ## Trying it without a mouse
@@ -154,7 +154,7 @@ Pictures of each step are saved to `blood-marker-try` in the temp folder, or to 
 | `erase` | Removes marks in every way. With `-show` it takes the keyboard. |
 | `caps` | Taps and holds Caps Lock, together with F13. Quit the pen first, and leave the mouse alone. |
 | `mouse`, `key` | Uses real mouse and key presses, with the forward button or F13. Quit the pen first. Stops if you move the mouse. |
-| `ink`, `card`, `picture` | Draws test marks, cards, or the picture above |
+| `ink`, `card`, `badges`, `picture` | Draws test marks, cards, badges, or the picture above |
 | `sound` | Plays the two sounds for listening, four times |
 | `speed` | Measures how long drawing takes |
 | `microphone` | Records you for four seconds, and says how loud that was and what Hex understood |

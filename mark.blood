@@ -280,7 +280,7 @@ fn inks_of(a: App, i: u64, same_card: bool) -> Inked needs { Native, std.tasks.T
         let l = ink_of(a.marks[o])
         l.at = l.at.along(w.1)
         all.push(move l)
-        let c = tag_picture(label_of(a, a.marks[o]), a.marks[o].scale, rgb(RED))
+        let c = tag_picture(label_of(a, a.marks[o]), a.marks[o].scale, false)
         let at = tag_area(c, a.marks[o].spot).along(w.1)
         tags.push(Inked { c, at })
     }

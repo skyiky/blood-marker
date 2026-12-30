@@ -32,7 +32,7 @@ if (-not $env:OPENCODE_PASSWORD) { $env:OPENCODE_PASSWORD = [guid]::NewGuid().To
 & "$PSScriptRoot\try.exe" $what $dir $(if ($show) { 'show' })
 $code = $LASTEXITCODE
 Add-Type -AssemblyName System.Drawing
-foreach ($name in 'ink', 'card', 'blood-marker') {
+foreach ($name in 'ink', 'card', 'badges', 'blood-marker') {
     if (-not (Test-Path "$dir\$name.bmp")) { continue }
     $from = [Drawing.Bitmap]::new("$dir\$name.bmp")
     $to = $from.Clone([Drawing.Rectangle]::new(0, 0, $from.Width, $from.Height), [Drawing.Imaging.PixelFormat]::Format24bppRgb)

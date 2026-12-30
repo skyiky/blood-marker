@@ -115,6 +115,18 @@ fn card_picture() -> Canvas needs { Native, std.tasks.Tasks } {
     all
 }
 
+/// All that can be on a badge, on white and on black, for the active card and the others.
+fn badge_picture() -> Canvas needs { std.tasks.Tasks } {
+    let all = new_canvas(1500, 560)
+    let names = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "12", "28", "×", "1a", "1b", "2c", "3d", "4e", "5f", "6g", "7h", "8i", "9j", "1k", "1l", "1m", "1n", "1o", "1p", "1q", "1r", "1s", "1t", "1u", "1v", "1w", "1x", "1y", "1z", "10a"]
+    for part in 0..4u64 {
+        let top = part.to_i32() * 140
+        fill(mut all, Area { y: top, w: 1500, h: 140 }, if part < 2 { WHITE } else { 0x171718 })
+        for i in 0..names.len() { let c = tag_picture(names[i], S, part % 2 == 1); lay_over(mut all, c, 20 + (i % 20).to_i32() * 73, top + 14 + (i / 20).to_i32() * 62) }
+    }
+    all
+}
+
 /// How long a frame takes while drawing. A 60 Hz screen leaves 16 ms, and a 144 Hz one 7 ms.
 fn speeds() needs { Native, std.sys.Stdio, std.tasks.Tasks } {
     let colors = tones()
@@ -155,7 +167,7 @@ fn example_picture() -> Canvas needs { Native, Try, std.tasks.Tasks } {
     finish_stroke(mut ring)
     let line = settled_line(ring, 1.0, 0.5)
     stamp(line, mut c)
-    let tag = tag_picture("1", S, rgb(RED))
+    let tag = tag_picture("1", S, false)
     let at = tag_area(tag, tag_spot(line, Area { w, h }, S))
     lay_over(mut c, tag, at.x, at.y)
     let card = card_of(View { remark: "Why is this one so slow?", text: "**orders** runs in West US, but its database is in West Europe. Every query crosses the Atlantic.", replies: ["Move the database", "Show me the config", "Leave it"], prompt: "or your own reply" })
