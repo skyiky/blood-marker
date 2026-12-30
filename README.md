@@ -4,7 +4,7 @@ A marker pen for the whole Windows screen that talks to [OpenCode](https://openc
 
 <img src="docs/blood-marker.png" width="586" alt="A table of services. The slowest time is circled in crimson, and a dark card next to it explains why it's slow, with three replies to pick from.">
 
-[Watch the video](docs/blood-marker.mp4) (49 seconds, with sound, and [captions](docs/blood-marker.vtt)) to see why it exists and what it does.
+[Watch the video](docs/blood-marker.mp4) (59 seconds, with sound, and [captions](docs/blood-marker.vtt)) to see why it exists and what it does.
 
 It's a personal project, only tried on Windows 11, and not made by or connected to the makers of OpenCode, Blood or Hex.
 
