@@ -1,0 +1,76 @@
+/// The number of a card: on its ink, next to the pointer, on the card itself and in pictures.
+namespace pen
+
+/// What red and black become on a card that isn't the active one.
+const WEAK_RED: u32 = 0xa9485a
+const WEAK_TOP: u32 = 0x37292d
+const WEAK_BOTTOM: u32 = 0x2c2124
+const WEAK_TEXT: u32 = 0xb3a4a8
+const BADGE: f64 = 20.0
+
+/// A small window with a number. You can click the ones on ink.
+struct Tag {
+    hwnd: u64 = 0
+    text: str = ""
+    weak: bool = false
+    scale: f64 = 0.0
+    at: Area = Area {}
+    alpha: u32 = 0
+}
+
+fn badge_wide(text: str, k: f64) -> f64 { std.f64.max(BADGE, 9.0 + 7.4 * text.len().to_f64()) * k }
+
+/// A number in a red pill. `x` and `y` are its corner.
+fn draw_badge(mut to: Canvas, text: str, x: f64, y: f64, k: f64, color: Color) needs { Native } {
+    let (w, h, size) = (badge_wide(text, k), BADGE * k, 11.5 * k)
+    draw_box(mut to, x, y, w, h, h / 2.0, 0.0, color, color)
+    let wide = Native.text_width(text, BOLD, size.to_f32()).to_f64()
+    draw_text(mut to, text, BOLD, size, x + (w - wide) / 2.0, base_in(y, h, size), Area { w: to.w, h: to.h }, rgb(WHITE))
+}
+
+/// The same with a white rim, so that it stands out on anything.
+fn tag_picture(text: str, k: f64, color: Color) -> Canvas needs { Native } {
+    let rim = 2.0 * k
+    let (w, h) = (badge_wide(text, k) + 2.0 * rim, BADGE * k + 2.0 * rim)
+    let c = new_canvas(std.f64.ceil(w).to_i32(), std.f64.ceil(h).to_i32())
+    draw_box(mut c, 0.0, 0.0, w, h, h / 2.0, 0.0, rgb(WHITE), rgb(WHITE))
+    draw_badge(mut c, text, rim, rim, k, color)
+    c
+}
+
+/// Where it goes on a line: at the point that's nearest to the upper left and where it fits into the window.
+fn tag_spot(line: Vec<Dab>, room: Area, k: f64) -> P {
+    let (best, least): (P, f64) = (P {}, 1.0e12)
+    let (x, y) = (20.0 * k, 14.0 * k)
+    for d in line {
+        let p = P { x: d.x.to_f64(), y: d.y.to_f64() }
+        let fits = p.x >= room.x.to_f64() + x && p.y >= room.y.to_f64() + y && p.x <= room.right().to_f64() - x && p.y <= room.bottom().to_f64() - y
+        let far = p.x + p.y + if fits { 0.0 } else { 1.0e6 }
+        if far < least { least = far; best = p }
+    }
+    best
+}
+fn tag_area(c: Canvas, mid: P) -> Area { Area { x: std.f64.round(mid.x).to_i32() - c.w / 2, y: std.f64.round(mid.y).to_i32() - c.h / 2, w: c.w, h: c.h } }
+
+/// Shows a tag around this point, or changes it.
+fn put_tag(mut t: Tag, text: str, weak: bool, solid: bool, k: f64, mid: P, alpha: u32) needs { Native } {
+    if text.is_empty() || (t.hwnd == 0 && alpha == 0) { return }
+    if t.hwnd == 0 { t.hwnd = Native.window(flag(solid), 0) }
+    let fresh = t.text != text || t.weak != weak || t.scale != k
+    if fresh {
+        let c = tag_picture(text, k, rgb(if weak { WEAK_RED } else { RED }))
+        let _ = Native.room(t.hwnd, c.w, c.h)
+        Native.draw(t.hwnd, c.px, c.w.to_u64(), Area { w: c.w, h: c.h })
+        t.at = tag_area(c, mid)
+        t.text = text.clone()
+        t.weak = weak
+        t.scale = k
+    }
+    let at = Area { x: std.f64.round(mid.x).to_i32() - t.at.w / 2, y: std.f64.round(mid.y).to_i32() - t.at.h / 2, ..t.at }
+    if !fresh && at == t.at && alpha == t.alpha { return }
+    t.at = at
+    t.alpha = alpha
+    Native.place(t.hwnd, at, alpha, Area {})
+}
+
+fn close_tag(mut t: Tag) needs { Native } { if t.hwnd != 0 { Native.close(t.hwnd) }; t = Tag {} }

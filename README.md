@@ -1,6 +1,6 @@
 # Blood Marker
 
-A marker pen for the whole Windows screen that talks to [OpenCode](https://opencode.ai), written in [Blood](https://github.com/anomalyco/blood). Hold a mouse button, mark anything in any app, say a remark and let go. A picture of the mark and your words go to OpenCode, and the answer appears on a card next to the mark.
+A marker pen for the whole Windows screen that talks to [OpenCode](https://opencode.ai), written in [Blood](https://github.com/anomalyco/blood). Hold a mouse button, mark anything in any app, let go, and say or type a remark. A picture of the mark and your words go to OpenCode, and the answer appears on a card next to the mark. You can also leave several remarks first, as in a code review, and send them together.
 
 <img src="docs/blood-marker.png" width="586" alt="A table of services. The slowest time is circled in crimson, and a dark card next to it explains why it's slow, with three replies to pick from.">
 
@@ -10,21 +10,30 @@ There's no download, so you [build it yourself](#build-and-run). It's a personal
 
 | Do this | To |
 | --- | --- |
-| Hold the pen button, draw, talk while you still hold it, then let go | Ask or tell OpenCode something about what you marked. A sound says that it's listening, and another one that it stopped. |
-| Press Enter, or click the arrow | Send what you said. Until then it waits on the card, so you can correct it. To add to it, hold the pen button on the card and talk. |
-| Mark something else while the card waits | Ask about several things at once. You can talk with each mark, and it all goes into the same message. To ask something separate, send or close the first card before you mark. |
-| Mark without saying anything | Only open the card, to copy what you marked or ask about it. It goes by itself after a few seconds. |
-| Click the two sheets on the card | Copy a picture of what you marked, with the mark on it, at any time while the card is open. Several marks in the same window are in one picture. If they're in different windows, it's the last one. |
+| Hold the pen button, draw, and let go | Mark something. A card opens next to it, and you can type right away. |
+| Talk while you hold the button | Say it instead. A sound says that it's listening, and another one that it stopped. Your words wait on the card, so you can correct them. To add to them, hold the pen button on the card and talk. |
+| Press Enter, or click the arrow | Send what's written on all open cards |
+| Mark something else | Add it to the same card. The marks are then called 1a, 1b and so on. While OpenCode is still working on that card, a mark opens a new one. |
+| Press Tab, or click the + on the card, and then mark | Write a separate remark, on a card of its own |
+| Press Tab or Shift+Tab, click the arrows, a small card, or the number on a mark | Go to another card |
+| Type @ | Refer to another card, or to one of the marks on this one. Pointing at such a name lights up what it means. |
+| Press Ctrl+Z | Take back the mark you just made, or else what you typed last |
 | Click a reply, or point at the card and press its number | Answer |
+| Mark something on the same page after an answer | Add it to your reply |
 | Click the microphone on the card, talk, and click it again | Ask or reply by voice. You can also hold it, or hold the pen button on the card, and let go when you're done. |
-| Type in the card's field | Ask or reply in writing |
-| Press Esc while drawing, in the first few seconds after, while correcting, or while pointing at the card | Take the remark back. If OpenCode only started working because of it, it stops. |
-| Click the conversation's name on the card | Send it to another conversation |
-| Click the × | Close the card. OpenCode carries on. |
-
+| Click the two sheets on the card | Copy a picture of what you marked on it, with the marks. If they're in different windows, it's the last one. |
+| Press Esc while drawing, writing, or pointing at the card | Take back the mark or the card. If OpenCode only works because of it, it stops. |
+| Click the conversation's name on the card | Send everything to another conversation |
+| Click the x, or "discard all" or "close all" | Close the card, or all of them. OpenCode carries on with what it has. |
 The pen button is the mouse's forward button unless you [choose another](#the-pen-button).
 
-The ink moves with its window, hides while the window is covered, and goes when you scroll. If you mark something in an open dropdown, the ink stays with the app behind it once the dropdown closes, and the picture shows both. A mark you make while OpenCode is still working on another joins that work, and both get one answer. If OpenCode asks a question or needs permission, the card shows that too.
+The ink moves with its window, hides while the window is covered, and goes when you scroll. If you mark something in an open dropdown, the ink stays with the app behind it once the dropdown closes, and the picture shows both. A card you don't write on closes by itself a few seconds after you click somewhere else, unless there are others. If OpenCode asks a question or needs permission, the card you sent from shows that too.
+
+## Several cards
+
+All open cards go to OpenCode as one message, so it sees them together and can compare them. Its answer comes back in parts, each on the card it belongs to. Only the card you're on is open. The others shrink to one line with weaker colors, and the text on it is white if there's an answer you haven't opened yet. Cards without text aren't sent and stay where they are.
+
+Once everything is answered, marking something in another window closes these cards and starts again at 1.
 
 ## Where remarks go
 
@@ -90,7 +99,7 @@ flowchart LR
 1. **Pressing the button** takes a picture of the screen before there's ink on it, and starts recording. If you let go within a quarter of a second, both are thrown away, and a side button works as a normal click.
 2. **While you draw**, the line is smoothed behind the pointer. Letting go turns it into its final shape: a ring if you went round something, a gentle curve if it was nearly straight, or else a calmer version of what you drew.
 3. **Letting go** cuts the picture down to the marked window and saves the mark up close and the whole window, or only the window if it's small. Marks that share a card each get a picture up close, and one of each window shows them together. Hex turns the recording into text.
-4. **OpenCode gets both** through its own `opencode api` command, which also handles signing in. In the conversation you see your words and the pictures. The AI also gets the window's title, in the pictures' file names. Each conversation gets one hidden instruction: keep answers to a mark short, and end them with up to four replies to pick from.
+4. **OpenCode gets both** through its own `opencode api` command, which also handles signing in. In the conversation you see your words and the pictures. The AI also gets the window's title, in the pictures' file names. Each conversation gets one hidden instruction: keep answers to a mark short, give each card a part of its own, and end those with up to four replies to pick from.
 5. **The card follows along** by listening to OpenCode's events, and shows what the AI is doing until the answer is there. If OpenCode restarts meanwhile, the card catches up.
 
 ## Privacy
@@ -110,10 +119,12 @@ The pen is one loop: it takes what happened, moves each mark along, and draws th
 | `main.blood` | Starting: settings, the button and the tray icon |
 | `app.blood` | The loop, the pen button, background programs, listening to OpenCode, recordings |
 | `mark.blood` | One mark, from the first drop of ink until its card is closed |
+| `review.blood` | The open cards: which one is active, going between them, sending all of them |
+| `chat.blood` | The conversation they go to, and which card gets which part of an answer |
 | `talk.blood`, `answer.blood` | What's asked of OpenCode, and reading its answers, questions and permission requests |
 | `memory.blood` | Which conversation you picked for a window |
 | `stroke.blood`, `ink.blood`, `sheet.blood` | The shape of a line, its color and light, and its window |
-| `card.blood`, `field.blood`, `words.blood`, `canvas.blood` | The card, its text field, wrapping text, and drawing boxes, shapes and letters |
+| `card.blood`, `tag.blood`, `field.blood`, `words.blood`, `canvas.blood` | The card, the numbers, its text field, wrapping text, and drawing boxes, shapes and letters |
 | `win.blood`, `*.c` | What only Windows can do: windows, the mouse button, screen pictures, the microphone, letters, and running programs |
 
 ## Trying it without a mouse
@@ -137,7 +148,8 @@ Pictures of each step are saved to `blood-marker-try` in the temp folder, or to 
 | `rough` | Presses Esc and changes the conversation at every possible moment, and restarts OpenCode halfway |
 | `check` | Corrects what was said before it's sent. With `-show` it takes the keyboard for a moment. |
 | `menu` | Marks something in a dropdown that closes when the card opens. With `-show` it takes the keyboard for a moment. |
-| `several` | Makes several marks for one message |
+| `several` | Makes several marks on one card |
+| `review` | Writes on several cards, sends them together, replies to two of them, and closes them. With `-show` it takes the keyboard. |
 | `caps` | Taps and holds Caps Lock, together with F13. Quit the pen first, and leave the mouse alone. |
 | `mouse`, `key` | Uses real mouse and key presses, with the forward button or F13. Quit the pen first. Stops if you move the mouse. |
 | `ink`, `card`, `picture` | Draws test marks, cards, or the picture above |

@@ -20,6 +20,59 @@ fn read_answer(all: str) -> Answer {
     for r in offered.split("|") { let one = trim_of(r, " *`\"."); if !one.is_empty() && one.len() <= 90 && out.len() < 4 { out.push(move one) } }
     Answer { text: rest, replies: move out }
 }
+
+/// The number at the beginning of a part, such as "@2: ", and what comes after it.
+fn part_sign(line: str) -> Option<(u64, str)> {
+    let s = std.text.trim_start(line)
+    let i = std.text.skip_bytes(s, 0, { b => b == 42 || b == 95 || b == 35 || b == 32 })
+    if i >= s.len() || s.byte(i) != 64 { return .None }
+    let end = std.text.skip_bytes(s, i + 1, { b => is_digit(b) })
+    let n = std.text.parse_u64(s[i + 1..end]) ?? 0
+    if n == 0 { return .None }
+    let colon = std.text.skip_bytes(s, end, { b => b == 42 || b == 95 || b == 32 })
+    if colon >= s.len() || s.byte(colon) != 58 { return .None }
+    let rest = std.text.skip_bytes(s, colon + 1, { b => b == 42 || b == 95 || b == 32 })
+    .Some((n, s[rest..].clone()))
+}
+
+/// Splits an answer to several cards at the lines that begin with a number. What comes before those is under 0.
+fn parts_of(all: str) -> Vec<(u64, str)> {
+    let out: Vec<(u64, str)> = [(0, "")]
+    let lines = all.split("\n")
+    for i in 0..lines.len() {
+        let line = lines[i].clone()
+        // Half a number at the end may still become one.
+        let t = trim_of(line.trim(), "*_# ")
+        if i + 1 == lines.len() && t.starts_with("@") && std.text.skip_bytes(t, 1, { b => is_digit(b) }) == t.len() { break }
+        if part_sign(line) is .Some(p) { out.push((p.0, p.1.clone())); continue }
+        let n = out.len() - 1
+        if !out[n].1.is_empty() { out[n].1.push("\n") }
+        out[n].1.push(line)
+    }
+    out.map({ p => (p.0, p.1.trim()) })
+}
+
+/// Where a text refers to cards or circles, such as "@1" or "@1b": from where to where, the card, and the letter as 1 for
+/// a, or 0 for the whole card.
+fn refs_in(text: str) -> Vec<(u64, u64, u64, u64)> {
+    let out: Vec<(u64, u64, u64, u64)> = []
+    let at: u64 = 0
+    loop {
+        let i = text.find_from("@", at) ?? text.len()
+        if i == text.len() { break }
+        let end = std.text.skip_bytes(text, i + 1, { b => is_digit(b) })
+        at = end
+        let n = std.text.parse_u64(text[i + 1..end]) ?? 0
+        if n == 0 { continue }
+        let more = std.text.skip_bytes(text, end, { b => b >= 97 && b <= 122 })
+        if more > end + 1 { continue }
+        let letter = if more == end { 0 } else { text.byte(end).to_u64() - 96 }
+        at = more
+        out.push((i, more, n, letter))
+    }
+    out
+}
+
 @derive(std.Json) struct ToolInput { path: str = "", filePath: str = "", file_path: str = "" }
 
 /// The name of the file a tool was given, if any.

@@ -233,6 +233,12 @@ void pen_cursor(uint32_t hand) { SetCursor(LoadCursorW(NULL, hand == 2 ? IDC_IBE
 
 // ---------------------------------------------------------------- other windows, screens and keys
 
+void pen_pointer(Area *out) {
+    POINT p = {0};
+    GetCursorPos(&p);
+    *out = (Area){p.x, p.y, 0, 0};
+}
+
 // The window you'd click at this point.
 uint64_t pen_window_at(int32_t x, int32_t y) { return (uint64_t)GetAncestor(WindowFromPoint((POINT){x, y}), GA_ROOT); }
 

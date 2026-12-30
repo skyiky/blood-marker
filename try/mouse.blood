@@ -18,8 +18,8 @@ fn go_to(mut s: Stage, p: P) needs { Lab } {
     let to = Area {}
     Try.pointer(mut to)
     s.pointer = to
-    let (on, i) = (Native.window_at(to.x, to.y), last(s))
-    if on != s.page && (i >= s.a.marks.len() || on != s.a.marks[i].card.hwnd) { stop(mut s, "Another window is in the way, so this stopped.") }
+    let on = Native.window_at(to.x, to.y)
+    if on != s.page && !own(s.a, on) { stop(mut s, "Another window is in the way, so this stopped.") }
 }
 
 /// Presses a key while the page has the keyboard.

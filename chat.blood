@@ -1,0 +1,462 @@
+/// The conversation that a review goes to: what's sent, what comes back, and which card gets which part of an answer.
+namespace pen
+
+/// What "Try again" does.
+enum Again { None, Post, CatchUp, Need(str), Move(Talk) }
+
+/// Its number tells its requests from those of reviews that are closed already.
+struct Chat {
+    id: u64 = 0
+    /// The window of the first mark, for the conversation you picked for that before.
+    program: str = ""
+    title: str = ""
+    talk: Talk = Talk {}
+    /// The remembered conversation if it isn't a recent one, once that was looked up.
+    found: Option<Talk> = .None
+    naming: bool = false
+    /// Messages without their answer, in the order they go, and cards whose message goes to another conversation.
+    mail: Vec<Message> = []
+    again_for: Vec<(u64, str)> = []
+    /// The card you sent from.
+    anchor: u64 = 0
+    needs: Vec<Need> = []
+    /// The conversations to choose from, the card that shows them, and the one that's going to.
+    offered: Vec<Talk> = []
+    choosing: u64 = 0
+    offering: u64 = 0
+    again: Again = .None
+    trouble: str = ""
+    /// What the AI does, what it wrote, and whether that's complete, with nothing after it.
+    doing: str = ""
+    tool: str = ""
+    text: str = ""
+    whole: bool = false
+    /// The conversation answers this review now.
+    answering: bool = false
+}
+
+/// The cards that the AI is answering.
+fn answered_now(a: App) -> Vec<u64> { a.marks.filter({ m => m.waits && m.told }).map({ m => m.id }) }
+
+/// Something didn't work. A card says so, and can offer to try it again.
+fn fail_chat(mut a: App, why: str, move again: Again) needs { World } {
+    log(a, why)
+    a.chat.again = move again
+    a.chat.trouble = "That didn't work. $why"
+    a.chat.choosing = 0
+    for m in mut a.chat.mail { if !m.posted { m.step = .Rest } }
+}
+
+fn try_again(mut a: App) needs { World } {
+    let what = std.mem.replace(mut a.chat.again, .None)
+    a.chat.trouble = ""
+    match what {
+        .None => {}
+        .Post => start_mail(mut a)
+        .CatchUp => if a.ears.ready { catch_up(mut a) } else { a.ears.gap = true; a.ears.tries = MOST_TRIES; a.ears.next = 0.0 }
+        .Need(need) => send_need(mut a, need)
+        .Move(to) => ask_move(mut a, to)
+    }
+}
+
+/// Moves the conversation along, once in each turn.
+fn step_chat(mut a: App) needs { World } {
+    if a.chat.id == 0 { return }
+    send_later(mut a)
+    if a.chat.naming {
+        // A mark says where it would go before you send anything.
+        let got = usual(mut a)
+        if got != Usual.Wait { a.chat.naming = false }
+        if got is .Talk(t) && a.chat.talk.id.is_empty() { take_talk(mut a, t) }
+    }
+    if a.chat.offering != 0 { step_offer(mut a) }
+    step_mail(mut a)
+}
+
+// ---------------------------------------------------------------- to OpenCode
+
+@derive(Eq) enum Usual { Wait, None, Failed(str), Talk(str) }
+
+/// The conversation you picked for this window before, or else the one that was last busy. It's in `a.talks` or `found`.
+fn usual(mut a: App) -> Usual needs { World } {
+    if a.talks_busy { return .Wait }
+    if !a.talks_wrong.is_empty() { return .Failed(a.talks_wrong.clone()) }
+    let id = recall_talk(a.memory, a.chat.program, a.chat.title)
+    if !id.is_empty() {
+        if a.talks.any({ t => t.id == id }) { return .Talk(id) }
+        if a.chat.found is .Some(t) { if !t.id.is_empty() { return .Talk(id) } }
+        else {
+            let chat = a.chat.id
+            if !a.calls.any({ c => c.what == What.Known && c.mark == chat }) { ask(mut a, .Known, find_args(id), chat, id, "") }
+            return .Wait
+        }
+    }
+    if a.talks.is_empty() { .None } else { .Talk(a.talks[0].id.clone()) }
+}
+
+fn take_talk(mut a: App, id: str) {
+    let t = if a.chat.found is .Some(f) { f.clone() } else { Talk {} }
+    for o in a.talks { if o.id == id { t = o.clone() } }
+    a.chat.talk = move t
+}
+
+/// Sends what's written on these cards as one message. If there's more than one card, each part says which it's from.
+fn send_cards(mut a: App, list: Vec<(u64, str)>, from: u64) needs { World } {
+    let m = Message { id: "msg_${random_name()}", from: if list.any({ c => c.0 == from }) { from } else { list[0].0 }, step: .Choose }
+    let parts: Vec<str> = []
+    for c in list {
+        let .Some(i) = spot(a, c.0) else { continue }
+        parts.push(if a.count > 1 { "@${a.marks[i].number} ${c.1}" } else { c.1.clone() })
+        m.cards.push(c.0)
+        a.marks[i].asked = c.1.clone()
+        a.marks[i].answer = ""
+        a.marks[i].end = ""
+        a.marks[i].started = true
+        a.marks[i].waits = true
+        a.marks[i].told = false
+        a.marks[i].news = false
+        a.marks[i].drawn = .None
+    }
+    if m.cards.is_empty() { return }
+    m.text = std.text.join(parts, "\n\n")
+    a.chat.anchor = m.from
+    let fresh = new_marks(a, m.cards, m.text)
+    m.files = pictures_of(a, fresh)
+    // The pictures' names say the rest.
+    if m.files.is_empty() && !fresh.is_empty() { if spot(a, fresh[0]) is .Some(i) { m.text.push("\n\nBlood marker: marked in \"${a.marks[i].title}\"") } }
+    for id in fresh { if spot(a, id) is .Some(i) { a.marks[i].given = true } }
+    a.chat.mail.push(move m)
+    start_mail(mut a)
+}
+
+/// The marks that the conversation doesn't know yet: those on these cards, and on others that the text refers to.
+fn new_marks(a: App, cards: Vec<u64>, text: str) -> Vec<u64> {
+    let named = refs_in(text)
+    a.marks.filter({ m => !m.given && m.phase == Phase.Ready && a.marks.any({ c => c.id == card_id(m) && (cards.any({ id => id == c.id }) || named.any({ r => r.2 == c.number })) }) }).map({ m => m.id })
+}
+
+/// The pictures of these marks and what they're called: each mark up close, and then the windows.
+fn pictures_of(a: App, list: Vec<u64>) -> Vec<(str, str)> {
+    let (out, wide): (Vec<(str, str)>, Vec<(str, str)>) = ([], [])
+    for id in list {
+        let .Some(i) = spot(a, id) else { continue }
+        let m = a.marks[i]
+        // A later picture of the same window has this mark too.
+        let old = a.marks.any({ o => o.id > id && !o.wide.is_empty() && o.files.any({ f => f == o.wide }) && o.with.any({ w => w.0 == id }) && list.any({ l => l == o.id }) })
+        for f in m.files { if f != m.wide { out.push((f.clone(), if list.len() == 1 { "The mark" } else { "Mark ${label_of(a, m)}" })) } else if !old { wide.push((f.clone(), "The whole window")) } }
+    }
+    for w in wide { out.push(w.clone()) }
+    out
+}
+
+fn start_mail(mut a: App) needs { World } {
+    if !a.talks_wrong.is_empty() { fetch_talks(mut a) }
+    if a.ears.job == 0 { a.ears.trouble = "" }
+    a.chat.trouble = ""
+    a.chat.again = .None
+    for m in mut a.chat.mail { if !m.posted && m.step == Step.Rest { m.step = .Choose } }
+    step_mail(mut a)
+}
+
+/// Moves the first message along that OpenCode doesn't have yet. It needs a conversation, and somebody who listens.
+fn step_mail(mut a: App) needs { World } {
+    let .Some(k) = a.chat.mail.find_index({ m => !m.posted }) else { return }
+    let (id, chat) = (a.chat.mail[k].id.clone(), a.chat.id)
+    if a.chat.mail[k].step == Step.Choose {
+        if a.chat.talk.id.is_empty() {
+            match usual(mut a) {
+                .Wait => return
+                .Failed(why) => { fail_chat(mut a, why, .Post); return }
+                .Talk(t) => take_talk(mut a, t)
+                .None => { a.chat.mail[k].step = .Create; let folder = a.folder.clone(); ask(mut a, .Create, create_args(folder), chat, "", ""); return }
+            }
+        }
+        let to = a.chat.talk.id.clone()
+        a.chat.mail[k].to = to.clone()
+        a.chat.mail[k].running = .None
+        a.chat.mail[k].step = .Prepare
+        follow(mut a, to)
+        listen(mut a)
+        ask(mut a, .Running, "session.active", chat, id, to)
+        if !a.taught.any({ t => t == to }) && !a.calls.any({ c => c.what == What.Teach && c.to == to }) { ask(mut a, .Teach, teach_args(to), chat, "", to) }
+    }
+    if a.chat.mail[k].step != Step.Prepare { return }
+    if a.ears.job == 0 && !a.ears.trouble.is_empty() { let why = a.ears.trouble.clone(); fail_chat(mut a, why, .Post); return }
+    let .Some(running) = a.chat.mail[k].running else { return }
+    let to = a.chat.mail[k].to.clone()
+    if !a.ears.ready || !a.taught.any({ t => t == to }) { return }
+    let alone = !running && !a.chat.mail.any({ o => o.posted })
+    a.chat.mail[k].alone = alone
+    a.chat.mail[k].step = .Send
+    let args = send_args(a.chat.mail[k])
+    ask(mut a, .Send, args, chat, id, to)
+    let n = a.calls.len() - 1
+    a.calls[n].alone = alone
+}
+
+/// OpenCode has the message.
+fn posted(mut a: App, c: Call) needs { World } {
+    if c.unwanted { recall(mut a, c.to, c.about, c.alone); return }
+    for m in mut a.chat.mail { if m.id == c.about { m.posted = true } }
+}
+
+/// Where a card's message is, before the AI has seen it.
+fn stage_of(c: Chat, card: u64) -> str {
+    for m in c.mail { if m.cards.any({ id => id == card }) { return if !m.posted { "sending" } else if m.alone { "thinking" } else { "waiting for its turn" } } }
+    "sending"
+}
+
+/// Takes a card's question back. The message stays if it's for other cards too.
+fn unsend(mut a: App, card: u64) needs { World } {
+    if !a.marks.any({ m => m.id == card && m.waits }) { return }
+    for m in mut a.chat.mail { m.cards.retain { id => id != card } }
+    withdraw(mut a)
+}
+
+/// Takes back the messages that no card waits for, where that's still possible.
+fn withdraw(mut a: App) needs { World } {
+    let k: u64 = 0
+    while k < a.chat.mail.len() {
+        if !a.chat.mail[k].cards.is_empty() { k += 1; continue }
+        let m = a.chat.mail.remove(k) catch { std.NotFound => return }
+        // The AI may be working on the others too.
+        let alone = m.alone && !a.chat.mail.any({ o => o.seen })
+        if m.seen { if alone { halt(mut a, m.to) }; continue }
+        if m.posted { recall(mut a, m.to, m.id, alone); continue }
+        // It's on its way, so that comes right after.
+        for c in mut a.calls { if c.what == What.Send && c.about == m.id { c.unwanted = true } }
+    }
+}
+
+fn halt(mut a: App, to: str) needs { Native } { ask(mut a, .Halt, halt_args(to), 0, "", to) }
+
+/// Removes a message if the AI hasn't seen it yet, or else stops the AI if it only works because of this.
+fn recall(mut a: App, to: str, id: str, alone: bool) needs { World } {
+    ask(mut a, .Unsend, unsend_args(to, id), 0, id, to)
+    let n = a.calls.len() - 1
+    a.calls[n].alone = alone
+}
+
+// ---------------------------------------------------------------- another conversation
+
+fn offer(mut a: App, id: u64) needs { World } {
+    if a.replying == id { quiet(mut a) }
+    if a.chat.choosing == id { a.chat.choosing = 0; return }
+    if Native.now() - a.talks_at > 60.0 || !a.talks_wrong.is_empty() { fetch_talks(mut a) }
+    a.chat.offering = id
+}
+
+/// Shows the other conversations, once they're known.
+fn step_offer(mut a: App) needs { Native } {
+    if a.talks_busy { return }
+    let id = a.chat.offering
+    a.chat.offering = 0
+    if !a.talks_wrong.is_empty() || need_now(a.chat, Native.now()).is_some() || spot(a, id).is_none() { return }
+    let now = a.chat.talk.clone()
+    let list: Vec<Talk> = []
+    for t in a.talks { if t.id != now.id && list.len() < 3 { list.push(t.clone()) } }
+    list.push(Talk { title: "New conversation", folder: if now.folder.is_empty() { a.folder.clone() } else { now.folder.clone() } })
+    a.chat.offered = move list
+    a.chat.choosing = id
+}
+
+/// Takes back what has no answer yet, where that's still possible, and asks it in the other conversation. If everything
+/// has an answer, that's the last question.
+fn redirect(mut a: App, to: Talk) needs { World } {
+    a.chat.answering = false
+    let some = a.marks.any({ m => m.waits })
+    let first = boss(a)
+    let list: Vec<(u64, str)> = []
+    for m in a.marks { if m.started && (m.waits || (!some && m.id == first)) { list.push((m.id, m.asked.clone())) } }
+    a.chat.again_for = move list
+    for m in mut a.chat.mail { m.cards = [] }
+    withdraw(mut a)
+    a.chat.trouble = ""
+    if to.id.is_empty() { ask_move(mut a, to) } else { moved_to(mut a, to) }
+}
+
+fn ask_move(mut a: App, to: Talk) needs { World } { let chat = a.chat.id; ask(mut a, .Move, create_args(to.folder), chat, "", to.folder) }
+
+fn moved_to(mut a: App, to: Talk) needs { World } {
+    let old = a.chat.talk.id.clone()
+    a.chat.talk = to.clone()
+    a.chat.naming = false
+    a.chat.needs = []
+    a.chat.text = ""
+    for m in mut a.marks { m.given = false }
+    forget(mut a, old)
+    remember(mut a.memory, a.chat.program, a.chat.title, to.id)
+    keep_memory(a)
+    let list = std.mem.replace(mut a.chat.again_for, [])
+    let from = a.chat.anchor
+    if !list.is_empty() { send_cards(mut a, list, from) }
+}
+
+// ---------------------------------------------------------------- what comes back
+
+/// The AI starts on a message. If it's ours, cards that still wait get their answer together with that.
+fn delivered(mut a: App, session: str, id: str) needs { World } {
+    let .Some(k) = a.chat.mail.find_index({ m => m.id == id }) else {
+        if a.chat.answering && a.chat.talk.id == session && answered_now(a).is_empty() { let chat = a.chat.id; ask(mut a, .Writer, writer_args(session, id), chat, id, session) }
+        return
+    }
+    if a.chat.mail[k].seen { return }
+    if a.chat.whole && !a.chat.text.is_empty() { finish(mut a, "Done.") }
+    let .Some(k) = a.chat.mail.find_index({ m => m.id == id }) else { return }
+    a.chat.mail[k].seen = true
+    a.chat.mail[k].posted = true
+    a.chat.anchor = a.chat.mail[k].from
+    let cards = a.chat.mail[k].cards.clone()
+    for o in mut a.marks { if cards.any({ c => c == o.id }) { o.told = true } }
+    a.chat.answering = true
+    a.chat.trouble = ""
+    a.chat.again = .None
+    a.chat.text = ""
+    a.chat.whole = false
+    a.chat.doing = "thinking"
+}
+
+/// Someone wrote in the conversation after all answers were there.
+fn wrote_on(mut a: App, writer: str) {
+    if !a.chat.answering || !answered_now(a).is_empty() { return }
+    // You went on in OpenCode, or else a helper came back to it.
+    if writer.is_empty() || writer == "user" { a.chat.answering = false; return }
+    let first = boss(a)
+    for m in mut a.marks { if m.id == first { m.waits = true; m.told = true; m.answer = "" } }
+    a.chat.text = ""
+    a.chat.whole = false
+    a.chat.doing = "thinking"
+}
+
+/// Gives each card its part of what the AI wrote so far. What's for none of them goes to the one you sent from.
+fn share(mut a: App) {
+    let cards = answered_now(a)
+    if cards.is_empty() { return }
+    let parts = parts_of(a.chat.text)
+    let first = if cards.any({ id => id == a.chat.anchor }) { a.chat.anchor } else { cards[0] }
+    let some = a.marks.any({ m => m.waits && m.told && parts.any({ p => p.0 == m.number }) })
+    for i in 0..a.marks.len() {
+        if !a.marks[i].waits || !a.marks[i].told { continue }
+        let mine = ""
+        for p in parts { if p.0 != 0 && p.0 == a.marks[i].number { mine = if mine.is_empty() { p.1.clone() } else { "$mine\n${p.1}" } } }
+        if mine.is_empty() && a.marks[i].id == first { mine = if some { parts[0].1.clone() } else { a.chat.text.clone() } }
+        a.marks[i].answer = move mine
+    }
+}
+
+/// The answer is complete, or there won't be one.
+fn finish(mut a: App, end: str) {
+    share(mut a)
+    let first = spot(a, a.chat.anchor)
+    let elsewhere = if first is .Some(f) && a.marks[f].waits && !a.marks[f].answer.is_empty() { "The answer is on @${a.marks[f].number}." } else { end.clone() }
+    for i in 0..a.marks.len() {
+        if !a.marks[i].waits || !a.marks[i].told { continue }
+        a.marks[i].waits = false
+        a.marks[i].news = true
+        a.marks[i].end = if a.marks[i].id == a.chat.anchor { end.clone() } else { elsewhere.clone() }
+    }
+    a.chat.mail.retain { m => !m.seen }
+}
+
+/// Something happened in a conversation that's followed, or in a helper's.
+fn happened(mut a: App, e: EventLine, json: str, session: str, helper: bool) needs { World } {
+    if e.type == "session.inbox.delivered" { if !helper { delivered(mut a, session, e.data.inboxID) }; return }
+    if !a.chat.answering || a.chat.talk.id != session { return }
+    let now = Native.now()
+    match e.type {
+        "permission.asked" => { let p = std.json.decode<PermissionEvent>(json) catch { std.json.Bad { .. } => return }; add_need(mut a.chat, permission_need(p.data, now)); return }
+        "form.created" => { let f = std.json.decode<FormEvent>(json) catch { std.json.Bad { .. } => return }; add_need(mut a.chat, form_need(f.data.form, now)); return }
+        "permission.replied" => { settled(mut a.chat, e.data.requestID); return }
+        "form.replied" | "form.cancelled" => { settled(mut a.chat, e.data.id); return }
+        _ => {}
+    }
+    if helper || answered_now(a).is_empty() { return }
+    match e.type {
+        "session.text.started" => { a.chat.text = ""; a.chat.whole = false; a.chat.doing = "" }
+        "session.text.delta" => { a.chat.text.push(e.data.delta); a.chat.doing = "" }
+        "session.text.ended" => { a.chat.text = e.data.text.clone(); a.chat.whole = true; a.chat.doing = "" }
+        "session.tool.input.started" => { a.chat.tool = e.data.name.clone(); a.chat.whole = false; a.chat.doing = doing_of(e.data.name, "") }
+        "session.tool.input.ended" => { a.chat.doing = doing_of(a.chat.tool, e.data.text) }
+        "session.retry.scheduled" => { a.chat.doing = "trying again" }
+        "session.execution.succeeded" => { finish(mut a, "Done."); return }
+        "session.execution.interrupted" => { finish(mut a, "Stopped."); return }
+        "session.execution.failed" => { a.chat.text = ""; finish(mut a, "That didn't work. ${e.data.error.message}".trim()); return }
+        _ => return
+    }
+    share(mut a)
+}
+
+/// Listening began again after a gap, so something may have been missed. Or it didn't, and OpenCode is gone.
+fn returned(mut a: App, back: bool) needs { World } {
+    if !a.chat.mail.any({ m => m.posted }) { return }
+    if back { a.chat.trouble = ""; a.chat.again = .None; catch_up(mut a) } else { fail_chat(mut a, "OpenCode is gone.", .CatchUp) }
+}
+
+/// Finds out what happened meanwhile: whether the AI works, whether it has seen the messages, and what it needs or wrote.
+fn catch_up(mut a: App) needs { World } {
+    let (list, chat) = (a.chat.mail.filter({ m => m.posted }).map({ m => (m.id.clone(), m.to.clone()) }), a.chat.id)
+    for m in list { ask(mut a, .CatchRunning, "session.active", chat, m.0, m.1) }
+}
+
+fn caught(mut a: App, c: Call, out: str) needs { World } {
+    let .Some(k) = a.chat.mail.find_index({ m => m.id == c.about }) else { return }
+    let now = Native.now()
+    match c.what {
+        .CatchRunning => {
+            a.chat.mail[k].running = .Some(out.contains("\"${c.to}\""))
+            if a.chat.mail[k].seen { catch_rest(mut a, k, c) } else { ask(mut a, .CatchWriter, writer_args(c.to, c.about), c.mark, c.about, c.to) }
+        }
+        .CatchWriter => {
+            if writer_in(out).is_empty() {
+                // It's still waiting for its turn, or got lost.
+                if !(a.chat.mail[k].running ?? false) { a.chat.mail[k].posted = false; a.chat.mail[k].step = .Rest; start_mail(mut a) }
+                return
+            }
+            delivered(mut a, c.to, c.about)
+            if a.chat.mail.find_index({ m => m.id == c.about }) is .Some(n) { catch_rest(mut a, n, c) }
+        }
+        .CatchPermissions => {
+            let list = std.json.decode<PermissionList>(out) catch { std.json.Bad { .. } => PermissionList {} }
+            a.chat.needs.retain { n => n.form || list.data.any({ p => p.id == n.id }) }
+            for p in list.data { add_need(mut a.chat, permission_need(p, now)) }
+        }
+        .CatchForms => {
+            let list = std.json.decode<FormList>(out) catch { std.json.Bad { .. } => FormList {} }
+            a.chat.needs.retain { n => !n.form || list.data.any({ f => f.id == n.id }) }
+            for f in list.data { add_need(mut a.chat, form_need(f, now)) }
+        }
+        _ => if !answered_now(a).is_empty() { a.chat.text = text_in(out); finish(mut a, "Stopped.") }
+    }
+}
+
+fn catch_rest(mut a: App, k: u64, c: Call) needs { World } {
+    if a.chat.mail[k].running ?? false {
+        ask(mut a, .CatchPermissions, "get\n/api/session/${c.to}/permission", c.mark, c.about, c.to)
+        ask(mut a, .CatchForms, "get\n/api/session/${c.to}/form", c.mark, c.about, c.to)
+    } else { ask(mut a, .CatchText, last_args(c.to), c.mark, c.about, c.to) }
+}
+
+// ---------------------------------------------------------------- what OpenCode needs from you
+
+/// The need that's on a card: the first one, because they go one at a time.
+fn need_now(c: Chat, now: f64) -> Option<u64> { c.needs.find_index({ n => n.from <= now }) }
+
+fn add_need(mut c: Chat, move n: Need) { if !c.needs.any({ o => o.id == n.id }) { c.needs.push(move n) } }
+
+fn fill_need(mut a: App, reply: str, pick: Option<u64>) needs { World } {
+    let .Some(n) = need_now(a.chat, Native.now()) else { return }
+    answer_need(mut a.chat.needs[n], reply, pick)
+    if !a.chat.needs[n].body.is_empty() { let id = a.chat.needs[n].id.clone(); send_need(mut a, id) }
+}
+
+fn send_need(mut a: App, id: str) needs { World } {
+    let .Some(n) = a.chat.needs.find_index({ o => o.id == id }) else { return }
+    let (args, chat) = ("post\n${need_path(a.chat.needs[n])}\n--data\n${a.chat.needs[n].body}", a.chat.id)
+    ask(mut a, .Reply, args, chat, id, "")
+}
+
+/// It got what it needed, here or in OpenCode.
+fn settled(mut c: Chat, id: str) {
+    if c.again is .Need(n) && n == id { c.trouble = ""; c.again = .None }
+    c.needs.retain { n => n.id != id }
+}

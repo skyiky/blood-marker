@@ -23,6 +23,7 @@ struct Field {
 }
 
 const KEY_BACK: u32 = 0x08
+const KEY_TAB: u32 = 0x09
 const KEY_ENTER: u32 = 0x0D
 const KEY_ESC: u32 = 0x1B
 const KEY_END: u32 = 0x23

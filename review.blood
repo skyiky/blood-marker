@@ -1,0 +1,365 @@
+/// The cards that are open together, like comments in a code review. You write on one of them at a time, and everything
+/// goes to OpenCode at once. What you draw goes to the active card.
+namespace pen
+
+fn cards_of(a: App) -> Vec<u64> { a.marks.filter({ m => m.has_card() }).map({ m => m.id }) }
+fn is_active(a: App, id: u64) -> bool { a.active == id && !a.fresh }
+
+/// A review that has all its answers makes room for a new one, unless you mark the same page again.
+fn make_room(mut a: App, at: P) needs { World } {
+    if a.marks.is_empty() { return }
+    let failed = !a.chat.trouble.is_empty()
+    if a.marks.any({ m => m.phase != Phase.Ready || m.hearing || (m.waits && !failed) || !m.draft().is_empty() || (m.has_card() && !m.started) }) { return }
+    let top = Native.window_at(at.x.to_i32(), at.y.to_i32())
+    let window = Native.host(top)
+    if own(a, top) || a.marks.any({ m => m.window == window && m.has_ink() }) { return }
+    close_all(mut a)
+}
+
+/// The card that gets the next mark, or 0 for a new one. One that waits for its answer can't take anything.
+fn taker(a: App) -> u64 {
+    let .Some(i) = spot(a, a.active) else { return 0 }
+    if a.fresh || a.marks[i].waits { 0 } else { a.active }
+}
+
+/// A mark gets a card of its own if the one it was for was sent or closed meanwhile.
+fn check_lead(mut a: App, i: u64) {
+    let lead = a.marks[i].lead
+    if spot(a, lead) is .Some(l) { if !a.marks[l].waits { return } }
+    a.marks[i].lead = 0
+    a.marks[i].letter = 0
+}
+
+/// A card got another mark.
+fn draw_on(mut a: App, l: u64, point: bool) {
+    listen_on(mut a.marks[l].card, false, "listening back")
+    if point { return }
+    a.marks[l].drawn = .Some(a.marks[l].card.field.text.clone())
+}
+
+fn number_card(mut a: App, i: u64) {
+    // Everything else was closed while this was drawn, so it's a new review.
+    if a.marks.len() == 1 { a.count = 0 }
+    a.count += 1
+    a.marks[i].number = a.count
+    if a.chat.title.is_empty() && a.chat.program.is_empty() { a.chat.title = a.marks[i].title.clone(); a.chat.program = a.marks[i].program.clone(); a.chat.naming = true }
+}
+
+/// You can write on it right away, even while what you said is still being turned into text.
+fn open_card(mut a: App, i: u64) needs { World } {
+    let c = new_card(a.marks[i].id, a.marks[i].area, a.chat.talk.title, a.hex_there, Native.now())
+    c.view = View { prompt: "ask about it" }
+    c.note = "listening back"
+    c.nav.number = a.marks[i].number
+    a.marks[i].card = move c
+    a.marks[i].drawn = .Some("")
+    let id = a.marks[i].id
+    activate(mut a, id, true)
+}
+
+/// Nothing was said and nothing written, so the card goes after a while if you don't use it.
+fn offer_card(mut a: App, i: u64) needs { Native } { a.marks[i].close_at = Native.now() + 7.0 }
+
+// ---------------------------------------------------------------- going back and forth
+
+/// Opens a card and closes the others up. With `keys` it gets the keyboard.
+fn activate(mut a: App, id: u64, keys: bool) needs { World } {
+    if a.replying != 0 && a.replying != id { quiet(mut a) }
+    let .Some(i) = spot(a, id) else { return }
+    let wants = a.marks[i].card.answerable()
+    if a.marks.find_index({ m => m.id != id && m.card.field.on }) is .Some(h) {
+        // Tab has to work on it, even if there's nothing to type.
+        if keys && !a.shy { let before = pass_keyboard(mut a.marks[h].card); a.marks[i].card.before = before; wants = true } else { give_back(mut a.marks[h].card) }
+    }
+    a.active = id
+    a.fresh = false
+    a.marks[i].news = false
+    if keys && wants { a.marks[i].card.eager = !a.shy }
+}
+
+/// Goes to the next card or the one before. After the last one comes a new one, which opens with the next mark.
+fn step_to(mut a: App, by: i32) needs { World } {
+    let list = cards_of(a)
+    let now = a.active
+    let .Some(n) = list.find_index({ id => id == now }) else { return }
+    if a.fresh { if by < 0 { activate(mut a, now, true) }; return }
+    if by < 0 { if n > 0 { activate(mut a, list[n - 1], true) }; return }
+    if n + 1 < list.len() { activate(mut a, list[n + 1], true); return }
+    quiet(mut a)
+    a.fresh = true
+    // Its keys still work, for going back.
+    if spot(a, now) is .Some(i) { a.marks[i].card.eager = !a.shy }
+}
+
+/// The active card is about to close, so the next one takes its place, or else the one before.
+fn pass_on(mut a: App, id: u64) needs { World } {
+    if a.active != id { return }
+    let list = cards_of(a)
+    let .Some(n) = list.find_index({ o => o == id }) else { return }
+    if list.len() < 2 { return }
+    let keys = if spot(a, id) is .Some(i) { a.marks[i].card.field.on } else { false }
+    activate(mut a, if n + 1 < list.len() { list[n + 1] } else { list[n - 1] }, keys)
+}
+
+/// Closes everything. OpenCode carries on with what it has.
+fn close_all(mut a: App) needs { World } {
+    a.active = 0
+    for id in cards_of(a) { close_mark(mut a, id) }
+}
+
+fn end_review(mut a: App) needs { World } {
+    let old = a.chat.talk.id.clone()
+    a.chat = Chat {}
+    a.count = 0
+    a.active = 0
+    a.fresh = false
+    a.later = 0
+    forget(mut a, old)
+    a.rest_at = Native.now()
+}
+
+/// Takes back the last mark, if nothing was written since, or else what was written last.
+fn undo(mut a: App, id: u64) needs { World } {
+    let .Some(i) = spot(a, id) else { return }
+    let list = rings_of(a, id)
+    let last = a.marks[i].drawn is .Some(t) && t == a.marks[i].card.field.text
+    if last && list.len() > 1 { a.marks[i].drawn = .None; close_mark(mut a, list[list.len() - 1]); return }
+    if last && !a.marks[i].started && a.marks[i].draft().is_empty() {
+        let n = a.marks[i].number
+        close_mark(mut a, id)
+        if a.marks.is_empty() { return }
+        // The next mark opens it again.
+        if n == a.count { a.count -= 1 }
+        a.fresh = true
+        return
+    }
+    if a.marks[i].card.answerable() && is_active(a, id) { field_key(mut a.marks[i].card.field, KEY_Z, true, false); a.marks[i].card.stale = true }
+}
+
+// ---------------------------------------------------------------- what's done on a card
+
+fn act_on(mut a: App, id: u64, act: Act) needs { World } {
+    match act {
+        .None => {}
+        .Send => { if a.replying == id { quiet(mut a) }; a.later = id }
+        .Title => offer(mut a, id)
+        .Copy => copy_marked(mut a, id)
+        .Close => close_mark(mut a, id)
+        .All => close_all(mut a)
+        .Back => go_back(mut a, id)
+        .Step(by) => step_to(mut a, by)
+        .Open => activate(mut a, id, true)
+        .Undo => undo(mut a, id)
+        .Mic | .MicUp => if a.replying == id { heard_reply(mut a, id) } else { talk_on(mut a, id, if a.checks { "listening, click again when done" } else { "listening, click again to send" }) }
+    }
+}
+
+/// Esc: stops what's going on, one thing at a time, and then takes back the card.
+fn go_back(mut a: App, id: u64) needs { World } {
+    if a.fresh { step_to(mut a, -1); return }
+    if a.replying == id { quiet(mut a); return }
+    if a.chat.choosing == id { a.chat.choosing = 0; return }
+    take_back(mut a, id)
+}
+
+/// Forgets a card and what's asked on it. Once there's an answer, it only closes.
+fn take_back(mut a: App, id: u64) needs { World } {
+    if a.replying == id { quiet(mut a) }
+    unsend(mut a, id)
+    close_mark(mut a, id)
+}
+
+fn picked(mut a: App, id: u64, n: u64) needs { World } {
+    if a.replying == id { quiet(mut a) }
+    let .Some(i) = spot(a, id) else { return }
+    if n >= a.marks[i].card.view.replies.len() { return }
+    let reply = a.marks[i].card.view.replies[n].clone()
+    let first = boss(a) == id
+    if a.chat.choosing == id {
+        a.chat.choosing = 0
+        if n < a.chat.offered.len() { let to = a.chat.offered[n].clone(); redirect(mut a, to) }
+    } else if first && !a.chat.trouble.is_empty() { try_again(mut a) }
+    else if first && need_now(a.chat, Native.now()).is_some() { fill_need(mut a, reply, .Some(n)) }
+    else { send_cards(mut a, [(id, reply)], id) }
+}
+
+/// Sends everything that's written, once no mark or word is on its way anymore.
+fn send_later(mut a: App) needs { World } {
+    if a.later == 0 || a.marks.any({ m => m.phase != Phase.Ready || m.hearing }) || a.saves.any({ s => !s.path.is_empty() }) { return }
+    let from = a.later
+    a.later = 0
+    let first = boss(a) == from && need_now(a.chat, Native.now()).is_some()
+    let list: Vec<(u64, str)> = []
+    for i in 0..a.marks.len() {
+        let m = a.marks[i].id
+        if a.marks[i].draft().is_empty() || a.marks[i].waits != (first && m == from) || (first && m != from) { continue }
+        list.push((m, a.marks[i].draft()))
+        clear_field(mut a.marks[i].card.field)
+        a.marks[i].card.naming = .None
+        a.marks[i].card.stale = true
+    }
+    if list.is_empty() { return }
+    for m in mut a.marks { give_back(mut m.card) }
+    if first { let reply = list[0].1.clone(); fill_need(mut a, reply, .None) } else { send_cards(mut a, list, from) }
+}
+
+// ---------------------------------------------------------------- what you see of it
+
+/// The card for what isn't about any other: the one you sent from.
+fn boss(a: App) -> u64 {
+    let list = cards_of(a)
+    for want in [a.chat.anchor, a.active] { if list.any({ id => id == want }) { return want } }
+    if list.is_empty() { 0 } else { list[0] }
+}
+
+fn view_of(a: App, m: Mark, now: f64) -> View {
+    let c = a.chat
+    if c.choosing == m.id { return View { replies: c.offered.map({ t => t.title.clone() }) } }
+    let (v, first) = (View { remark: m.asked.clone() }, boss(a) == m.id)
+    if first && !c.trouble.is_empty() {
+        v.text = c.trouble.clone()
+        if !(c.again is .None) { v.replies = ["Try again"] }
+        return v
+    }
+    if first && need_now(c, now) is .Some(n) {
+        if c.needs[n].body.is_empty() { return need_view(c.needs[n], m.asked) }
+        v.text = read_answer(m.answer).text
+        v.now = "going on"
+        v.busy = true
+        return v
+    }
+    if !m.started { return View { prompt: "ask about it" } }
+    let got = read_answer(m.answer)
+    v.text = got.text.clone()
+    if !m.waits {
+        v.prompt = if got.replies.is_empty() { "reply" } else { "or your own reply" }
+        v.replies = got.replies.clone()
+        if got.text.is_empty() { v.text = m.end.clone() }
+        return v
+    }
+    if !c.trouble.is_empty() { v.text = "That didn't work."; return v }
+    v.now = if !m.told { stage_of(c, m.id) } else if !c.doing.is_empty() { c.doing.clone() } else if got.text.is_empty() { "writing" } else { "" }
+    v.busy = true
+    v
+}
+
+/// What a card says in one line while it isn't the active one, and whether that's nothing yet.
+fn line_of(m: Mark, v: View) -> (str, bool) {
+    if !m.draft().is_empty() { return (m.draft(), false) }
+    if !v.text.is_empty() && !v.busy { return (std.text.join(runs_of(std.text.replace(plain_lines(v.text), "\n", " ")).map({ r => r.text.clone() }), ""), false) }
+    if m.asked.is_empty() { (v.prompt.clone(), true) } else { (m.asked.clone(), false) }
+}
+
+/// What `@` offers on a card: the others, and single circles where a card has several.
+fn names_for(a: App, id: u64) -> Vec<Name> {
+    let out: Vec<Name> = []
+    for m in a.marks { if m.has_card() && m.id != id { out.push(Name { name: "${m.number}", about: if !m.draft().is_empty() { m.draft() } else if m.asked.is_empty() { "no text yet" } else { m.asked.clone() } }) } }
+    for m in a.marks { if m.number != 0 || m.lead != 0 { let label = label_of(a, m); if !is_digit(label.byte(std.num.max(1u64, label.len()) - 1)) { out.push(Name { name: label, about: "only this circle" }) } } }
+    out
+}
+
+/// Shows how it stands on a card.
+fn refresh(mut a: App, i: u64, now: f64) {
+    let id = a.marks[i].id
+    if !a.marks[i].has_card() { return }
+    let v = view_of(a, a.marks[i], now)
+    let small = !is_active(a, id)
+    if !small { a.marks[i].news = false }
+    let list = cards_of(a)
+    let n = list.find_index({ o => o == id }) ?? 0
+    let (line, faint) = line_of(a.marks[i], v)
+    let first = boss(a) == id
+    // What OpenCode needs or what went wrong shouldn't go unnoticed.
+    let calls = small && first && !v.busy && (!a.chat.trouble.is_empty() || need_now(a.chat, now).is_some())
+    let nav = Nav {
+        number: a.marks[i].number, small, line: if small { line } else { "" }, faint: small && faint, news: calls || (small && a.marks[i].news && a.marks[i].draft().is_empty())
+        several: list.len() > 1, before: n > 0, after: n + 1 < list.len(), sent: a.marks.any({ m => m.started })
+        count: a.marks.filter({ m => m.has_card() && !m.waits && !m.draft().is_empty() }).len()
+    }
+    let title = a.chat.talk.title.clone()
+    show(mut a.marks[i].card, move v)
+    set_nav(mut a.marks[i].card, move nav)
+    call_card(mut a.marks[i].card, title)
+    if !small { let names = names_for(a, id); set_names(mut a.marks[i].card, move names) }
+}
+
+/// The marks that the pointer is on by name, in a text.
+fn lit_marks(a: App) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for c in a.marks { if c.card.hot is .Ref(n, l) { for m in a.marks {
+        let mine = if spot(a, card_id(m)) is .Some(k) { a.marks[k].number == n } else { false }
+        if mine && (l == 0 || m.letter == l - 1) { out.push(m.id) }
+    } } }
+    out
+}
+
+/// Moves a mark along, and keeps its card up to date.
+fn step_mark(mut a: App, id: u64, now: f64) needs { World } {
+    let .Some(i) = spot(a, id) else { return }
+    if a.marks[i].phase == Phase.Hearing && a.marks[i].said.is_some() && !a.saves.any({ s => s.mark == id && !s.path.is_empty() }) {
+        if a.marks[i].lead != 0 {
+            check_lead(mut a, i)
+            // First come first.
+            let lead = a.marks[i].lead
+            if a.marks.any({ m => m.id == lead && m.phase != Phase.Ready }) || a.marks.any({ m => m.lead == lead && lead != 0 && m.id < id && m.phase == Phase.Hearing }) { return }
+            if lead == 0 { number_card(mut a, i) }
+        }
+        let said = a.marks[i].said.take() ?? ""
+        let (why, point) = (a.marks[i].why.clone(), a.marks[i].point)
+        if spot(a, a.marks[i].lead) is .Some(l) { listen_on(mut a.marks[l].card, false, why) }
+        if said.is_empty() && point { close_mark(mut a, id); return }
+        a.marks[i].phase = .Ready
+        keep_snip(a, i)
+        if a.marks[i].lead == 0 {
+            if !a.marks[i].has_card() { open_card(mut a, i) }
+            listen_on(mut a.marks[i].card, false, why)
+            if said.is_empty() { offer_card(mut a, i) }
+        }
+        if !said.is_empty() && spot(a, card_id(a.marks[i])) is .Some(c) { take_words(mut a, c, said) }
+    }
+    let .Some(i) = spot(a, id) else { return }
+    if a.marks[i].card.picked is .Some(n) && !a.marks[i].card.told && now - a.marks[i].card.picked_at > PICK { a.marks[i].card.told = true; picked(mut a, id, n) }
+    let .Some(i) = spot(a, id) else { return }
+    if a.marks[i].close_at > 0.0 {
+        let m = a.marks[i]
+        let used = m.card.pointed || m.card.field.on || !m.card.field.text.is_empty() || a.replying == id || m.hearing || a.later != 0 || a.marks.any({ o => o.phase != Phase.Ready })
+        if m.started || cards_of(a).len() > 1 { a.marks[i].close_at = 0.0 }
+        else if used { a.marks[i].close_at = std.f64.max(m.close_at, now + 2.5) }
+        else if now > m.close_at { close_mark(mut a, id); return }
+    }
+    refresh(mut a, i, now)
+}
+
+/// How bright each line is, and its number.
+fn step_ink(mut a: App) {
+    let lit = lit_marks(a)
+    for i in 0..a.marks.len() {
+        if a.marks[i].phase == Phase.Drawing || !a.marks[i].has_ink() { continue }
+        let (card, id) = (card_id(a.marks[i]), a.marks[i].id)
+        let aside = !is_active(a, card) && a.marks.any({ m => m.id == card && m.has_card() })
+        let waits = a.marks.any({ m => m.id == card && m.waits }) && a.chat.trouble.is_empty()
+        let to = if a.marks[i].hidden { 0.0 } else if !lit.is_empty() { if lit.any({ l => l == id }) { 1.0 } else { 0.3 } } else if aside { ASIDE } else if waits { WAITING } else { 1.0 }
+        let label = label_of(a, a.marks[i])
+        fade_sheet(mut a.marks[i].ink, to)
+        a.marks[i].ink.label = move label
+        a.marks[i].ink.weak = aside && !lit.any({ l => l == id })
+    }
+}
+
+/// Next to the pointer, the number that a mark gets, if there are others. Returns whether it follows the pointer now.
+fn draw_tip(mut a: App, now: f64) -> bool needs { Native } {
+    let text = ""
+    if (a.fresh || a.drawing != 0) && !cards_of(a).is_empty() {
+        let lead = if spot(a, a.drawing) is .Some(i) { a.marks[i].lead } else { taker(a) }
+        let n = rings_of(a, lead).filter({ id => id != a.drawing }).len()
+        text = if spot(a, lead) is .Some(l) { "${a.marks[l].number}${letter_name(n)}" } else { "${a.count + 1}" }
+    }
+    if text.is_empty() { close_tag(mut a.tip); return false }
+    let at = Area {}
+    Native.pointer(mut at)
+    let (_, k) = screen_at(at.x, at.y)
+    if at != a.tip_at { a.tip_at = at; a.tip_moved = now }
+    let covered = a.marks.any({ m => m.has_card() && m.card.at.has(at.x, at.y) })
+    put_tag(mut a.tip, text, false, false, k, P { x: at.x.to_f64() + 24.0 * k, y: at.y.to_f64() + 24.0 * k }, if covered { 0 } else { 255 })
+    now - a.tip_moved < 0.5
+}

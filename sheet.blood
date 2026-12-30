@@ -6,6 +6,8 @@ const SETTLE: f64 = 0.34
 const DRY: f64 = 1.6
 /// Sheets grow in steps, so that they don't change their size with every frame.
 const GRID: i32 = 128
+/// How visible ink is while its card isn't the active one. Its number stays as it is.
+const ASIDE: f64 = 0.45
 
 struct Sheet {
     hwnd: u64 = 0
@@ -27,6 +29,11 @@ struct Sheet {
     /// How far its window has moved since, and how far this has followed.
     by: By = By {}
     placed: By = By {}
+    /// The number on it, what that says, whether its card isn't the active one, and where it is before the window moved.
+    tag: Tag = Tag {}
+    label: str = ""
+    weak: bool = false
+    spot: P = P {}
 }
 
 /// A new sheet, which is left out of pictures of the screen until one was taken.
@@ -68,6 +75,7 @@ fn draw_sheet(mut s: Sheet, now: f64, loud: f64, colors: Vec<Tone>) -> bool need
     let was = s.alpha
     s.alpha += std.f64.clamp(s.goal - s.alpha, 0.0 - step / 0.22, step / 0.22)
     let same = was == s.alpha && s.placed == s.by
+    if !s.live { let (text, weak) = (s.label.clone(), s.weak); put_tag(mut s.tag, text, weak, true, s.stroke.scale, s.spot.plus(P { x: s.by.x.to_f64(), y: s.by.y.to_f64() }), (255.0 * std.f64.min(1.0, s.alpha / ASIDE)).to_u32()) }
     let fresh = Area {}
     let k = s.stroke.scale
     if !s.dry {
@@ -99,5 +107,6 @@ fn draw_sheet(mut s: Sheet, now: f64, loud: f64, colors: Vec<Tone>) -> bool need
     true
 }
 
+fn close_sheet(mut s: Sheet) needs { Native } { Native.close(s.hwnd); close_tag(mut s.tag) }
 fn fade_sheet(mut s: Sheet, to: f64) { if !s.leaving { s.goal = to } }
 fn remove_sheet(mut s: Sheet) { s.goal = 0.0; s.leaving = true }

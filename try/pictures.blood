@@ -153,7 +153,11 @@ fn example_picture() -> Canvas needs { Native, Try, std.tasks.Tasks } {
     Try.paint(mut c.px, w, h, S)
     let ring = hand(0.9, 2.0, 1) { u => ring_at(P { x: 307.0 * S, y: 244.0 * S }, 52.0 * S, 23.0 * S, u, 1.02, -2.2) }
     finish_stroke(mut ring)
-    stamp(settled_line(ring, 1.0, 0.5), mut c)
+    let line = settled_line(ring, 1.0, 0.5)
+    stamp(line, mut c)
+    let tag = tag_picture("1", S, rgb(RED))
+    let at = tag_area(tag, tag_spot(line, Area { w, h }, S))
+    lay_over(mut c, tag, at.x, at.y)
     let card = card_of(View { remark: "Why is this one so slow?", text: "**orders** runs in West US, but its database is in West Europe. Every query crosses the Atlantic.", replies: ["Move the database", "Show me the config", "Leave it"], prompt: "or your own reply" })
     put_card(mut c, mut card, 613, 124)
     let edge = rgb(0xd8d8dc)

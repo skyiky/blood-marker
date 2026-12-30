@@ -130,16 +130,17 @@ fn draw_mark(mut s: Stage, speech: str, p: Path, seconds: f64, talk: f64, show: 
     take_event(mut s.a, Event { kind: EV_PEN_UP, key: 1, time: Native.now() })
 }
 
-/// The last mark that has a card.
+/// The active card, or else the last one.
 fn last(s: Stage) -> u64 {
+    if spot(s.a, s.a.active) is .Some(i) { if s.a.marks[i].has_card() { return i } }
     let out = s.a.marks.len()
     for i in 0..s.a.marks.len() { if s.a.marks[i].has_card() { out = i } }
     out
 }
 
-fn state_of(m: Mark) -> str { if !m.has_card() { "none" } else if m.over { "over" } else if m.started { "working" } else if m.phase == Phase.Ready { "waiting" } else { "new" } }
+fn state_of(m: Mark) -> str { if !m.has_card() { "none" } else if m.over() { "over" } else if m.started { "working" } else if m.phase == Phase.Ready { "waiting" } else { "new" } }
 fn state(s: Stage) -> str { let i = last(s); if i < s.a.marks.len() { state_of(s.a.marks[i]) } else { "" } }
-fn texts(s: Stage) -> str { std.text.join(s.a.marks.map({ m => "${state_of(m)}: ${m.text} ${m.trouble}" }), " | ") }
+fn texts(s: Stage) -> str { let all = std.text.join(s.a.marks.filter({ m => m.number != 0 }).map({ m => "${m.number} ${state_of(m)}: ${m.answer}${m.end}" }), " | "); "$all ${s.a.chat.trouble}" }
 fn says(s: Stage) -> str { let i = last(s); if i >= s.a.marks.len() { return "" }; let c = s.a.marks[i].card.clone_words(); "${c.0}: ${c.1}" }
 fn reads(s: Stage) -> str { let i = last(s); if i >= s.a.marks.len() { "" } else { "${s.a.marks[i].card.view.text} ${s.a.marks[i].card.view.now}" } }
 fn choices(s: Stage) -> Vec<str> { let i = last(s); if i >= s.a.marks.len() { [] } else { s.a.marks[i].card.view.replies.clone() } }
@@ -161,7 +162,7 @@ fn click(mut s: Stage, what: Hot, hold: f64) needs { World } {
     pass(mut s, 0.0)
 }
 
-fn esc(mut s: Stage) needs { World } { let i = last(s); if i < s.a.marks.len() { let id = s.a.marks[i].id; take_back(mut s.a, id) }; pass(mut s, 0.3) }
+fn esc(mut s: Stage) needs { World } { let i = last(s); if i < s.a.marks.len() { let id = s.a.marks[i].id; go_back(mut s.a, id) }; pass(mut s, 0.3) }
 
 fn answered(mut s: Stage, what: str) needs { Lab } {
     let t0 = Native.now()
@@ -200,7 +201,7 @@ fn play(what: str, dir: str, data: str, show: bool) -> u8 needs { Lab } {
     check(mut s, !to.is_empty(), "its own OpenCode runs")
     if !to.is_empty() {
         s.a.only_talk = to
-        s.page = Try.page(if what == "marks" || what == "several" || what == "mouse" || what == "key" { 0 } else { 1 })
+        s.page = Try.page(if what == "marks" || what == "several" || what == "review" || what == "mouse" || what == "key" { 0 } else { 1 })
         pass(mut s, 0.6)
         if bounds_of_window(s.page) is .Some(b) { s.b = b.0 }
         let (_, k) = screen_at(s.b.x, s.b.y)
@@ -218,6 +219,7 @@ fn play(what: str, dir: str, data: str, show: bool) -> u8 needs { Lab } {
             "check" => check_test(mut s)
             "menu" => menu_test(mut s)
             "several" => several_test(mut s)
+            "review" => review_test(mut s)
             _ => mouse_test(mut s, what == "key")
         }
         note("${slowest(s)}, ${taken_now()}")
@@ -271,7 +273,7 @@ fn marks_test(mut s: Stage) needs { Lab } {
     if i >= s.a.marks.len() { return }
     let clear = !s.a.marks[i].card.at.meets(s.a.marks[i].area)
     check(mut s, clear, "the card doesn't cover the mark")
-    let to = s.a.marks[i].talk.id.clone()
+    let to = s.a.chat.talk.id.clone()
     let sent = api(mut s, "session.message.list\n--param\nsessionID=$to\n--param\nlimit=1\n--param\ntype=user")
     // OpenCode's app skips pictures from a "file:" address.
     let shown = sent.split("\"uri\":\"FILE:///").len() - 1
@@ -285,6 +287,7 @@ fn marks_test(mut s: Stage) needs { Lab } {
         look(mut s, "5-picked")
         answered(mut s, "a picked reply")
     }
+    esc(mut s)
     draw_mark(mut s, "slow", s.other(), 0.8, 3.8, "")
     pass(mut s, 0.12)
     draw_mark(mut s, "brief", s.line(), 0.8, 1.7, "")
@@ -296,6 +299,7 @@ fn marks_test(mut s: Stage) needs { Lab } {
     check(mut s, cards == 1, "they get one answer")
     pass(mut s, 0.5)
     look(mut s, "7-both")
+    esc(mut s)
     delete_file("${s.a.home}\\copied.jpg")
     draw_mark(mut s, "quiet", Path { at: s.at(236.0, 206.0), w: 226.0 * s.k, h: 96.0 * s.k, turns: 1.0 }, 1.0, 1.2, "")
     pass(mut s, 1.3)
@@ -321,7 +325,7 @@ fn check_test(mut s: Stage) needs { Lab } {
     let ok = until(mut s, 6.0, { s => !field_text(s).is_empty() })
     pass(mut s, 1.0)
     look(mut s, "c1-draft")
-    check(mut s, ok && state(s) == "waiting" && s.a.marks[last(s)].last.id.is_empty(), "what was said waits: ${field_text(s)}")
+    check(mut s, ok && state(s) == "waiting" && s.a.chat.mail.is_empty(), "what was said waits: ${field_text(s)}")
     let i = last(s)
     if i >= s.a.marks.len() { return }
     check(mut s, s.a.marks[i].card.field.on && Try.front() == s.a.marks[i].card.hwnd, "the card has the keyboard")
@@ -361,6 +365,7 @@ fn check_test(mut s: Stage) needs { Lab } {
 }
 
 fn cards(s: Stage) -> u64 { s.a.marks.filter({ m => m.has_card() }).len() }
+fn rings(s: Stage) -> u64 { let i = last(s); if i >= s.a.marks.len() { 0 } else { rings_of(s.a, s.a.marks[i].id).len() } }
 fn inks(s: Stage) -> u64 { s.a.marks.filter({ m => m.has_ink() && !m.hidden }).len() }
 fn settled_down(s: Stage) -> bool { s.a.saves.is_empty() && !s.a.marks.any({ m => m.phase != Phase.Ready }) }
 
@@ -377,10 +382,11 @@ fn several_test(mut s: Stage) needs { Lab } {
     look(mut s, "n1-three")
     let i = last(s)
     if i >= s.a.marks.len() { check(mut s, false, "no card"); return }
-    check(mut s, ok && cards(s) == 1 && inks(s) == 3 && s.a.marks[i].others.len() == 2, "three marks share a card: ${cards(s)} card, ${inks(s)} marks")
-    let list = pictures_of(s.a, i)
+    check(mut s, ok && cards(s) == 1 && inks(s) == 3 && rings(s) == 3, "three marks share a card: ${cards(s)} card, ${inks(s)} marks")
+    let (card, none): (Vec<u64>, str) = ([s.a.marks[i].id], "")
+    let list = pictures_of(s.a, new_marks(s.a, card, none))
     let names = std.text.join(list.map({ f => f.1.clone() }), ", ")
-    check(mut s, names == "Mark 1, Mark 2, Mark 3, The whole window", "their pictures: $names")
+    check(mut s, names == "Mark 1a, Mark 1b, Mark 1c, The whole window", "their pictures: $names")
     for n in 0..list.len() { let px = std.sys.Fs.read(list[n].0) catch { std.sys.IoError { .. } => continue }; std.sys.Fs.write_atomic("${s.dir}\\n-picture-$n.jpg", px) catch { std.sys.IoError { .. } => {} } }
     copies(mut s, "the button")
     pass(mut s, 9.0)
@@ -403,8 +409,7 @@ fn several_test(mut s: Stage) needs { Lab } {
     pass(mut s, 0.0)
     check(mut s, state(s) == "waiting", "Enter right after a mark waits for that")
     let _ = until(mut s, 6.0, { s => state(s) == "working" })
-    let i = last(s)
-    check(mut s, state(s) == "working" && s.a.marks[i].others.len() == 1, "and then sends both")
+    check(mut s, state(s) == "working" && rings(s) == 2, "and then sends both")
     esc(mut s)
     pass(mut s, 0.6)
 
@@ -429,9 +434,140 @@ fn several_test(mut s: Stage) needs { Lab } {
     silent(mut s)
     draw_mark(mut s, "brief", s.other(), 0.8, 1.7, "")
     let _ = until(mut s, 6.0, { s => state(s) == "working" })
-    let i = last(s)
-    check(mut s, state(s) == "working" && s.a.marks[i].others.len() == 1 && cards(s) == 1, "without checking, both are sent once something was said")
+    check(mut s, state(s) == "working" && rings(s) == 2 && cards(s) == 1, "without checking, both are sent once something was said")
     esc(mut s)
+}
+
+fn type_on(mut s: Stage, text: str) needs { World } { for c in text.chars() { on_card(mut s, EV_LETTER, c) }; pass(mut s, 0.1) }
+fn press_on(mut s: Stage, key: u32, ctrl: bool, shift: bool) needs { World } {
+    let i = last(s)
+    if i < s.a.marks.len() { let hwnd = s.a.marks[i].card.hwnd; take_event(mut s.a, Event { kind: EV_KEY, hwnd, key, x: if ctrl { 1 } else { 0 }, y: if shift { 1 } else { 0 }, time: Native.now() }) }
+    pass(mut s, 0.25)
+}
+fn active_number(s: Stage) -> u64 { let i = last(s); if i >= s.a.marks.len() || s.a.fresh { 0 } else { s.a.marks[i].number } }
+fn answer_on(s: Stage, n: u64) -> str { for m in s.a.marks { if m.number == n { return m.answer.clone() } }; "" }
+fn all_over(s: Stage) -> bool { s.a.marks.all({ m => !m.has_card() || m.over() }) }
+/// Which card has the keyboard, or 0.
+fn typed_on(s: Stage) -> u64 needs { Try } { for m in s.a.marks { if m.has_card() && m.card.field.on && Try.front() == m.card.hwnd { return m.number } }; 0 }
+fn ring_now(mut s: Stage, p: Path, show: str) needs { Lab } {
+    draw_mark(mut s, "quiet", p, 0.8, 0.9, show)
+    let _ = until(mut s, 6.0, { s => settled_down(s) })
+    pass(mut s, 0.3)
+}
+
+/// Writes on several cards, sends them as one message, and gets an answer on each.
+fn review_test(mut s: Stage) needs { Lab } {
+    s.a.checks = true
+    s.a.shy = false
+    let low = Path { at: s.at(26.0, 336.0), w: 56.0 * s.k, h: 3.0 * s.k, turns: 0.0 }
+    draw_mark(mut s, "quiet", s.ring(), 0.8, 0.9, "")
+    pass(mut s, 0.3)
+    check(mut s, active_number(s) == 1 && typed_on(s) == 1, "you can type right after letting go: card ${active_number(s)}, keyboard on ${typed_on(s)}")
+    type_on(mut s, "What number is this? Only say that.")
+    ring_now(mut s, s.other(), "")
+    check(mut s, cards(s) == 1 && rings(s) == 2 && !field_text(s).is_empty(), "another circle goes to the same card: ${cards(s)}, ${rings(s)}, ${field_text(s)}")
+    look(mut s, "r1-one")
+    press_on(mut s, KEY_Z, true, false)
+    check(mut s, rings(s) == 1 && !field_text(s).is_empty(), "Ctrl+Z takes back that circle and not the text: ${rings(s)}, ${field_text(s)}")
+    press_on(mut s, KEY_Z, true, false)
+    check(mut s, field_text(s).ends_with("that"), "and after that the last letter: ${field_text(s)}")
+
+    press_on(mut s, KEY_TAB, false, false)
+    check(mut s, s.a.fresh && cards(s) == 1, "Tab makes room for a new card")
+    press_on(mut s, KEY_TAB, false, true)
+    check(mut s, active_number(s) == 1, "Shift+Tab goes back")
+    press_on(mut s, KEY_TAB, false, false)
+    ring_now(mut s, s.other(), "r2-next")
+    check(mut s, active_number(s) == 2 && cards(s) == 2 && typed_on(s) == 2, "the next circle is card 2, with the keyboard: ${active_number(s)}, ${typed_on(s)}")
+    type_on(mut s, "What does this say, in capitals? Then say which card asks for a number, like @")
+    pass(mut s, 0.2)
+    look(mut s, "r3-names")
+    let i = last(s)
+    check(mut s, s.a.marks[i].card.naming.is_some(), "an @ offers ${std.text.join(s.a.marks[i].card.names.map({ n => n.name.clone() }), ", ")}")
+    press_on(mut s, KEY_ENTER, false, false)
+    check(mut s, field_text(s).ends_with("@1 ") && state(s) == "waiting", "Enter picks a name: ${field_text(s)}")
+
+    press_on(mut s, KEY_TAB, false, false)
+    ring_now(mut s, low, "")
+    press_on(mut s, KEY_Z, true, false)
+    check(mut s, cards(s) == 2 && s.a.fresh, "Ctrl+Z takes back a card without text: ${cards(s)} left")
+    ring_now(mut s, low, "")
+    ring_now(mut s, s.line(), "")
+    check(mut s, active_number(s) == 3 && rings(s) == 2, "and the next one has its number: ${active_number(s)}, ${rings(s)} circles")
+    type_on(mut s, "What do @3a and @3b say? Only list them.")
+    pass(mut s, 0.3)
+    look(mut s, "r4-three")
+    let i = last(s)
+    let hot = area_for(s.a.marks[i].card, .Ref(3, 2))
+    let hwnd = s.a.marks[i].card.hwnd
+    let (x, y) = (hot.middle().x.to_i32(), hot.middle().y.to_i32())
+    take_event(mut s.a, Event { kind: EV_MOVE, hwnd, x, y, time: Native.now() })
+    pass(mut s, 0.4)
+    look(mut s, "r5-lit")
+    check(mut s, lit_marks(s.a).len() == 1, "pointing at @3b lights that circle: ${lit_marks(s.a).len()}")
+    take_event(mut s.a, Event { kind: EV_LEAVE, hwnd, time: Native.now() })
+
+    press_on(mut s, KEY_ENTER, false, false)
+    let sent = s.a.marks.filter({ m => m.waits }).len()
+    check(mut s, sent == 3 && s.a.chat.mail.len() == 1, "Enter sends all of them as one message: $sent cards, ${s.a.chat.mail.len()} messages")
+    if s.a.chat.mail.len() == 1 { note(std.text.replace(s.a.chat.mail[0].text, "\n", " / ")); note(std.text.join(s.a.chat.mail[0].files.map({ f => f.1.clone() }), ", ")) }
+    pass(mut s, 1.0)
+    look(mut s, "r6-working")
+    let t0 = Native.now()
+    let ok = until(mut s, 90.0, { s => all_over(s) })
+    check(mut s, ok, "answered after ${fixed(Native.now() - t0, 1)} s: ${texts(s)}")
+    check(mut s, answer_on(s, 1).contains("840") && answer_on(s, 2).contains("@1") && !answer_on(s, 3).is_empty() && !answer_on(s, 1).contains("@2"), "each card has its own part")
+    pass(mut s, 0.4)
+    look(mut s, "r7-answers")
+    press_on(mut s, KEY_TAB, false, true)
+    pass(mut s, 0.3)
+    let id = s.a.marks[last(s)].id
+    activate(mut s.a, id, true)
+    pass(mut s, 0.4)
+    look(mut s, "r8-back")
+
+    // A reply with a circle, together with another reply.
+    let n = active_number(s)
+    type_on(mut s, "And how many letters does that have?")
+    let id = s.a.marks[0].id
+    activate(mut s.a, id, true)
+    pass(mut s, 0.3)
+    ring_now(mut s, Path { at: s.at(424.0, 244.0), w: 34.0 * s.k, h: 15.0 * s.k, turns: 0.97 }, "")
+    check(mut s, active_number(s) == 1 && rings(s) == 2, "a circle after the answer goes with the reply: ${rings(s)}")
+    type_on(mut s, "What do @1a and @1b say?")
+    look(mut s, "r9-replies")
+    press_on(mut s, KEY_ENTER, false, false)
+    let sent = s.a.marks.filter({ m => m.waits }).len()
+    check(mut s, sent == 2, "two replies go at once: $sent, with card $n")
+    ring_now(mut s, low, "")
+    check(mut s, active_number(s) == 4, "a circle while it works is a new card: ${active_number(s)}")
+    type_on(mut s, "What does this say?")
+    press_on(mut s, KEY_ENTER, false, false)
+    let ok = until(mut s, 90.0, { s => all_over(s) })
+    check(mut s, ok && !answer_on(s, 4).is_empty(), "all are answered: ${texts(s)}")
+    pass(mut s, 0.4)
+    look(mut s, "r10-all")
+
+    let before = cards(s)
+    press_on(mut s, KEY_ESC, false, false)
+    check(mut s, cards(s) == before - 1 && active_number(s) != 0, "Esc closes one, and ${active_number(s)} is next")
+    click(mut s, .All, 0.0)
+    pass(mut s, 0.6)
+    check(mut s, s.a.marks.is_empty() && pictures_left(s) == 0 && s.a.count == 0, "close all leaves nothing: ${texts(s)}, ${pictures_left(s)} pictures")
+
+    ring_now(mut s, s.ring(), "")
+    type_on(mut s, "Run a command that waits for six seconds.")
+    press_on(mut s, KEY_TAB, false, false)
+    ring_now(mut s, s.other(), "")
+    type_on(mut s, "And this?")
+    press_on(mut s, KEY_ENTER, false, false)
+    pass(mut s, 2.0)
+    press_on(mut s, KEY_ESC, false, false)
+    check(mut s, cards(s) == 1, "Esc on a working card closes only that")
+    esc(mut s)
+    let to = s.a.only_talk.clone()
+    let rest = rests(mut s, to)
+    check(mut s, s.a.marks.is_empty() && rest >= 0.0, "with the last one, OpenCode stops after ${fixed(rest, 1)} s")
 }
 
 /// Marks something in a dropdown, which closes once the card has the keyboard. The ink should stay with the page.
@@ -446,7 +582,7 @@ fn menu_test(mut s: Stage) needs { Lab } {
         pass(mut s, 0.2)
         let i = last(s)
         if i >= s.a.marks.len() { check(mut s, false, "$kind: no mark"); return }
-        check(mut s, Try.dropped() != 0 && !s.a.marks[i].hidden, "$kind: the ink shows while it's open${if Try.dropped() == 0 { ", but it closed early" } else { "" }}")
+        check(mut s, !s.a.marks[i].hidden, "$kind: the ink shows")
         check(mut s, s.a.marks[i].title == "Services", "the title is the page's: ${s.a.marks[i].title}")
         let _ = until(mut s, 6.0, { s => !field_text(s).is_empty() })
         pass(mut s, 1.0)
@@ -560,7 +696,7 @@ fn windows_test(mut s: Stage) needs { Lab } {
         Try.title(std.bytes.of_str(title))
         silent(mut s)
         let i = last(s)
-        let got = if i < s.a.marks.len() { s.a.marks[i].talk.id.clone() } else { "" }
+        let got = if i < s.a.marks.len() { s.a.chat.talk.id.clone() } else { "" }
         check(mut s, !want.is_empty() && got == want, "$title goes to ${if got == picked { "the picked one" } else { "the usual one" }}")
         esc(mut s)
     }
@@ -666,8 +802,8 @@ fn rough_test(mut s: Stage) needs { Lab } {
         draw_mark(mut s, "slow", s.ring(), 0.4, 3.8, "")
         draw_mark(mut s, second, s.other(), 0.4, if second == "brief" { 1.7 } else { 0.5 }, "")
         pass(mut s, 1.5)
-        let ok = until(mut s, 90.0, { s => s.a.marks.all({ m => m.over }) || !s.a.marks.any({ m => m.started && !m.over }) })
-        let said = s.a.marks.any({ m => m.over && !m.text.is_empty() })
+        let ok = until(mut s, 90.0, { s => state(s) == "over" })
+        let said = s.a.marks.any({ m => m.over() && !m.answer.is_empty() })
         check(mut s, ok && said, "two at once, the second is $second: ${texts(s)}")
         while !s.a.marks.is_empty() { esc(mut s) }
     }

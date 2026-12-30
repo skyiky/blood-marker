@@ -87,3 +87,18 @@ test "a long text in the field breaks into lines" {
         assert f.at == 27 && place_at(f, P { x: 0.0, y: 45.0 }, 20.0) == 15
     }
 }
+test "an answer to several cards comes in parts" {
+    let p = parts_of("I looked at both.\n\n@1: It's the region.\nReplies: Fix it\n\n**@2:** Yes, like @1.\nReally.")
+    assert p.len() == 3 && p[0].1 == "I looked at both." && p[1].0 == 1 && p[1].1 == "It's the region.\nReplies: Fix it"
+    assert p[2].0 == 2 && p[2].1 == "Yes, like @1.\nReally."
+    // Half a number stays hidden.
+    assert parts_of("@1: One.\n@").len() == 2 && parts_of("@1: One.\n@2")[1].1 == "One."
+    let plain = parts_of("Ask @me: no.\n@1 is fine")
+    assert plain.len() == 1 && plain[0].1 == "Ask @me: no.\n@1 is fine"
+}
+
+test "a text can refer to cards" {
+    let r = refs_in("like @1b, @2 and @12, not @ or @me or @3rd")
+    assert r.len() == 3 && r[0].2 == 1 && r[0].3 == 2 && r[1].2 == 2 && r[1].3 == 0 && r[2].2 == 12
+    assert "like @1b"[r[0].0..r[0].1] == "@1b"
+}

@@ -44,6 +44,17 @@ struct App {
     colors: Vec<Tone> = []
     widths: Widths = Widths {}
     marks: Vec<Mark> = []
+    /// The conversation the open cards go to, how many cards there were so far, the active one, whether the next mark opens
+    /// a new one, and the one that everything is sent from once it's ready.
+    chat: Chat = Chat {}
+    count: u64 = 0
+    active: u64 = 0
+    fresh: bool = false
+    later: u64 = 0
+    /// The number next to the pointer, and where that was and since when.
+    tip: Tag = Tag {}
+    tip_at: Area = Area {}
+    tip_moved: f64 = 0.0
     /// Ink and cards that are on their way out.
     fading: Vec<Sheet> = []
     leaving: Vec<Card> = []
@@ -149,34 +160,36 @@ fn finished(mut a: App, c: Call, ok: bool, out: str, why: str) needs { World } {
             if ok { a.talks = if a.only_talk.is_empty() { talks_in(out) } else { [talk_in(out)] } }
             return
         }
-        .Known => { if spot(a, c.mark) is .Some(i) { a.marks[i].found = .Some(if ok { talk_in(out) } else { Talk {} }) }; return }
+        .Known => { if c.mark == a.chat.id { a.chat.found = .Some(if ok { talk_in(out) } else { Talk {} }) }; return }
         .Teach => if ok { a.taught.push(c.to.clone()); return }
         .Send => { if ok { posted(mut a, c); return }; if c.unwanted { return } }
-        .Unsend => { if !ok && c.alone { ask(mut a, .Halt, halt_args(c.to), 0, "", c.to) }; return }
-        .Writer => { wrote_on(mut a, c, if ok { writer_in(out) } else { "" }); return }
+        // OpenCode also says yes if it was too late, so look whether the message is in the conversation.
+        .Unsend => { if c.alone { ask(mut a, .Unsent, writer_args(c.to, c.about), 0, c.about, c.to) }; return }
+        .Unsent => { if ok && !writer_in(out).is_empty() { halt(mut a, c.to) }; return }
+        .Writer => { if c.mark == a.chat.id { wrote_on(mut a, if ok { writer_in(out) } else { "" }) }; return }
         .Microphone => { if ok { a.microphone = trim_of(out.trim(), "\"") }; return }
         .Words => { understood(mut a, c, out, why); return }
         .Halt => { if !ok { log(a, why) }; return }
-        .CatchWriter => { caught(mut a, c, if ok { out.clone() } else { "" }); return }
+        .CatchWriter => { if c.mark == a.chat.id { caught(mut a, c, if ok { out.clone() } else { "" }) }; return }
         _ => {}
     }
-    let .Some(i) = spot(a, c.mark) else { return }
+    if c.mark == 0 || c.mark != a.chat.id { return }
+    let k = a.chat.mail.find_index({ m => m.id == c.about })
     if !ok {
-        let mine = a.marks[i].last.id == c.about
         match c.what {
-            .Reply => if a.marks[i].needs.any({ n => n.id == c.about }) { fail_mark(mut a, c.mark, why, .Need(c.about.clone())) }
-            .Move => fail_mark(mut a, c.mark, why, .Move(Talk { folder: c.to.clone() }))
-            .CatchRunning | .CatchPermissions | .CatchForms | .CatchText => if mine { fail_mark(mut a, c.mark, why, .CatchUp) }
-            .Running | .Send => if mine { fail_mark(mut a, c.mark, why, .Post) }
-            _ => fail_mark(mut a, c.mark, why, .Post)
+            .Reply => if a.chat.needs.any({ n => n.id == c.about }) { fail_chat(mut a, why, .Need(c.about.clone())) }
+            .Move => fail_chat(mut a, why, .Move(Talk { folder: c.to.clone() }))
+            .CatchRunning | .CatchPermissions | .CatchForms | .CatchText => if k.is_some() { fail_chat(mut a, why, .CatchUp) }
+            .Running | .Send => if k.is_some() { fail_chat(mut a, why, .Post) }
+            _ => fail_chat(mut a, why, .Post)
         }
         return
     }
     match c.what {
-        .Create => if a.marks[i].step == Step.Create { a.marks[i].found = .Some(talk_in(out)); take_talk(mut a, i, ""); a.marks[i].step = .Choose }
-        .Move => moved_to(mut a, i, talk_in(out))
-        .Running => if a.marks[i].last.id == c.about { a.marks[i].running = .Some(out.contains("\"${c.to}\"")) }
-        .Reply => settled(mut a.marks[i], c.about)
+        .Create => if a.chat.talk.id.is_empty() { a.chat.talk = talk_in(out); for m in mut a.chat.mail { if m.step == Step.Create { m.step = .Choose } } }
+        .Move => moved_to(mut a, talk_in(out))
+        .Running => if k is .Some(n) { a.chat.mail[n].running = .Some(out.contains("\"${c.to}\"")) }
+        .Reply => settled(mut a.chat, c.about)
         _ => caught(mut a, c, out)
     }
 }
@@ -194,8 +207,8 @@ fn fetch_talks(mut a: App) needs { Native } {
 
 fn follow(mut a: App, id: str) { if !a.follow.any({ f => f.id == id }) { a.follow.push(Follow { id: id.clone(), whose: id.clone() }) } }
 
-/// Nothing needs to know about a conversation anymore, unless another mark is in it.
-fn forget(mut a: App, id: str) { if !a.marks.any({ m => m.talk.id == id }) { a.follow.retain { f => f.whose != id } } }
+/// Nothing needs to know about a conversation anymore, unless the review is still in it.
+fn forget(mut a: App, id: str) { if a.chat.talk.id != id { a.follow.retain { f => f.whose != id } } }
 
 /// Starts listening, if it isn't yet.
 fn listen(mut a: App) needs { Native } {
@@ -348,7 +361,8 @@ fn clear_waste(mut a: App) needs { std.sys.Fs } {
     let n: u64 = 0
     while n < a.waste.len() {
         let id = a.waste[n].0
-        if a.calls.any({ c => c.mark == id && c.what == What.Send }) || a.saves.any({ s => s.mark == id }) { n += 1; continue }
+        let path = a.waste[n].1.clone()
+        if a.calls.any({ c => c.what == What.Send }) || a.saves.any({ s => s.mark == id }) || a.chat.mail.any({ m => !m.posted && m.files.any({ f => f.0 == path }) }) { n += 1; continue }
         delete_file(a.waste[n].1)
         let _ = a.waste.try_remove(n)
     }
@@ -433,14 +447,14 @@ fn take_keys(mut a: App, now: f64) needs { Native } {
     a.keys = move want
 }
 
-fn wants_esc(c: Card, now: f64) -> bool { c.hwnd != 0 && !c.field.on && (c.used(now) || c.held || now - c.born < 3.5) }
+fn wants_esc(c: Card, now: f64) -> bool { c.hwnd != 0 && !c.field.on && !c.nav.small && (c.used(now) || c.held || now - c.born < 3.5) }
 
 fn key_pressed(mut a: App, key: u32, now: f64) needs { World } {
     if key == KEY_ESC {
         // What's being drawn goes first.
         if pen_abort(mut a) || a.keen.is_empty() { return }
         let id = a.keen[a.keen.len() - 1]
-        take_back(mut a, id)
+        go_back(mut a, id)
         return
     }
     for m in mut a.marks { if m.has_card() && m.card.used(now) { press_reply(mut m.card, (key - 0x31).to_u64(), now) } }
@@ -478,7 +492,16 @@ fn take_event(mut a: App, e: Event) needs { World } {
         EV_SAVED => saved(mut a, e.key.to_u64(), e.x != 0)
         EV_HEARD => recorded(mut a, e.key)
         EV_MENU => menu(mut a, e.key)
-        _ => for id in ids_of(a) { if spot(a, id) is .Some(i) && e.hwnd != 0 && a.marks[i].card.hwnd == e.hwnd { let act = card_event(mut a.marks[i].card, e); act_on(mut a, id, act) } }
+        _ => for id in ids_of(a) {
+            let .Some(i) = spot(a, id) else { continue }
+            if e.hwnd == 0 { continue }
+            if a.marks[i].card.hwnd == e.hwnd { let act = card_event(mut a.marks[i].card, e); act_on(mut a, id, act) }
+            // A number on the ink opens its card.
+            else if a.marks[i].ink.tag.hwnd == e.hwnd {
+                if e.kind == EV_MOVE { Native.cursor(1) }
+                if e.kind == EV_UP { let card = card_id(a.marks[i]); activate(mut a, card, true) }
+            }
+        }
     }
 }
 
@@ -500,7 +523,9 @@ fn turn(mut a: App) -> bool needs { World } {
     if click && now - since > HOLD { pen_start(mut a) }
     take_answers(mut a, now)
     hear_opencode(mut a, now)
+    step_chat(mut a)
     for id in ids_of(a) { step_mark(mut a, id, now) }
+    step_ink(mut a)
     if now - a.tracked > 0.03 {
         a.tracked = now
         for i in 0..a.marks.len() { track(mut a, i) }
@@ -515,17 +540,17 @@ fn turn(mut a: App) -> bool needs { World } {
 fn draw(mut a: App, now: f64) -> bool needs { Native, std.tasks.Tasks } {
     let voice = if a.recording == 0 { 0.0 } else if a.recording == SPEECH { 0.45 + 0.35 * std.f64.sin(now * 9.0) } else { Native.voice_level().to_f64() }
     a.loud += (voice - a.loud) * 0.25
-    let busy = false
+    let busy = draw_tip(mut a, now)
     for i in 0..a.marks.len() {
         if a.marks[i].has_ink() && draw_sheet(mut a.marks[i].ink, now, a.loud, a.colors) { busy = true }
         if !a.marks[i].has_card() { continue }
-        let taken = if a.marks[i].card.stale || a.marks[i].card.by != a.marks[i].card.placed { taken_for(a, a.marks[i].id) } else { [] }
+        let taken = if a.marks[i].card.stale || a.marks[i].card.crowded || a.marks[i].card.by != a.marks[i].card.placed { taken_for(a, a.marks[i].id) } else { [] }
         if card_frame(mut a.marks[i].card, taken, mut a.widths, a.loud, now) { busy = true }
     }
     let n: u64 = 0
     while n < a.fading.len() {
         if draw_sheet(mut a.fading[n], now, 0.0, a.colors) { busy = true; n += 1; continue }
-        Native.close(a.fading[n].hwnd)
+        close_sheet(mut a.fading[n])
         let _ = a.fading.try_remove(n)
     }
     n = 0
