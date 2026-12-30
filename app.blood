@@ -51,10 +51,6 @@ struct App {
     active: u64 = 0
     fresh: bool = false
     later: u64 = 0
-    /// The number next to the pointer, and where that was and since when.
-    tip: Tag = Tag {}
-    tip_at: Area = Area {}
-    tip_moved: f64 = 0.0
     /// Ink and cards that are on their way out.
     fading: Vec<Sheet> = []
     leaving: Vec<Card> = []
@@ -536,7 +532,7 @@ fn turn(mut a: App) -> bool needs { World } {
 fn draw(mut a: App, now: f64) -> bool needs { Native, std.tasks.Tasks } {
     let voice = if a.recording == 0 { 0.0 } else if a.recording == SPEECH { 0.45 + 0.35 * std.f64.sin(now * 9.0) } else { Native.voice_level().to_f64() }
     a.loud += (voice - a.loud) * 0.25
-    let busy = draw_tip(mut a, now)
+    let busy = false
     for i in 0..a.marks.len() {
         if a.marks[i].has_ink() && draw_sheet(mut a.marks[i].ink, now, a.loud, a.colors) { busy = true }
         if !a.marks[i].has_card() { continue }

@@ -1,4 +1,4 @@
-/// The number of a card: on its ink, next to the pointer, on the card itself and in pictures.
+/// The number of a card: on its ink, on the card itself and in pictures.
 namespace pen
 
 /// What red and black become on a card that isn't the active one.
@@ -8,7 +8,7 @@ const WEAK_BOTTOM: u32 = 0x2c2124
 const WEAK_TEXT: u32 = 0xb3a4a8
 const BADGE: f64 = 20.0
 
-/// A small window with a number. You can click the ones on ink.
+/// A small window with the number of a mark, which you can click.
 struct Tag {
     hwnd: u64 = 0
     text: str = ""
@@ -57,13 +57,10 @@ fn tag_spot(line: Vec<Dab>, room: Area, k: f64) -> P {
 fn tag_area(c: Canvas, mid: P) -> Area { Area { x: std.f64.round(mid.x).to_i32() - c.w / 2, y: std.f64.round(mid.y).to_i32() - c.h / 2, w: c.w, h: c.h } }
 
 /// Shows a tag around this point, or changes it.
-fn put_tag(mut t: Tag, text: str, weak: bool, solid: bool, k: f64, mid: P, alpha: u32) needs { Native } {
+fn put_tag(mut t: Tag, text: str, weak: bool, k: f64, mid: P, alpha: u32) needs { Native } {
     if text.is_empty() || (t.hwnd == 0 && alpha == 0) { return }
-    if t.hwnd == 0 {
-        t.hwnd = Native.window(flag(solid), 0)
-        // The one at the pointer comes while the screen's picture is still being taken.
-        if !solid { Native.unseen(t.hwnd) }
-    }
+    if t.hwnd == 0 { t.hwnd = Native.window(1, 0) }
+
     let fresh = t.text != text || t.weak != weak || t.scale != k
     if fresh {
         let c = tag_picture(text, k, rgb(if weak { WEAK_RED } else { RED }))

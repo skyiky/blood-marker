@@ -383,19 +383,3 @@ fn step_ink(mut a: App) {
     }
 }
 
-/// Next to the pointer, the number that a mark gets, if there are others. Returns whether it follows the pointer now.
-fn draw_tip(mut a: App, now: f64) -> bool needs { Native } {
-    let text = ""
-    if (a.fresh || a.drawing != 0) && !cards_of(a).is_empty() {
-        let lead = if spot(a, a.drawing) is .Some(i) { a.marks[i].lead } else { taker(a) }
-        text = if spot(a, lead) is .Some(l) { "${a.marks[l].number}${letter_name(a.marks[l].letters)}" } else { "${a.count + 1}" }
-    }
-    if text.is_empty() { close_tag(mut a.tip); return false }
-    let at = Area {}
-    Native.pointer(mut at)
-    let (_, k) = screen_at(at.x, at.y)
-    if at != a.tip_at { a.tip_at = at; a.tip_moved = now }
-    let covered = a.marks.any({ m => m.has_card() && m.card.at.has(at.x, at.y) })
-    put_tag(mut a.tip, text, false, false, k, P { x: at.x.to_f64() + 24.0 * k, y: at.y.to_f64() + 24.0 * k }, if covered { 0 } else { 255 })
-    now - a.tip_moved < 0.5
-}

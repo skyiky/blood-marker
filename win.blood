@@ -20,7 +20,6 @@ extern service Native {
     fn caret(hwnd: u64, x: i32, y: i32) = "pen_caret"
     fn cursor(shape: u32) = "pen_cursor"
 
-    fn pointer(mut out: Area) = "pen_pointer"
     fn window_at(x: i32, y: i32) -> u64 = "pen_window_at"
     fn host(hwnd: u64) -> u64 = "pen_host"
     fn bounds(hwnd: u64, mut out: Area) -> u32 = "pen_bounds"

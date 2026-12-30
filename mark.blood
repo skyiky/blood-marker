@@ -108,7 +108,6 @@ fn begin_mark(mut a: App, at: P, time: f64) needs { World } {
     }
     for c in a.leaving { hide.push(c.hwnd); hide.push(c.shade) }
     for s in a.fading { hide.push(s.hwnd); if s.tag.hwnd != 0 { hide.push(s.tag.hwnd) } }
-    if a.tip.hwnd != 0 { hide.push(a.tip.hwnd) }
     quiet(mut a)
     let (_, scale) = screen_at(at.x.to_i32(), at.y.to_i32())
     let lead = taker(a)
