@@ -736,8 +736,8 @@ fn card_frame(mut c: Card, taken: Vec<Area>, mut widths: Widths, loud: f64, now:
         c.grown = true
     } else {
         if c.view.busy && now - c.pulse > 0.03 {
-            let (x, y): (f64, f64) = if c.nav.small { (1.0, 1.0) } else { (5.0, 3.0) }
-            let at = row_area(x * c.scale, y * c.scale, 14.0 * c.scale + badge_wide("${c.nav.number}", c.scale), 34.0 * c.scale)
+            let (x, y): (f64, f64) = if c.nav.small { (0.0, 0.0) } else { (3.0, 1.0) }
+            let at = row_area(x * c.scale, y * c.scale, 18.0 * c.scale + badge_wide("${c.nav.number}", c.scale), 37.0 * c.scale).cut(whole)
             let p = part_of(c.base, at)
             draw_number(c, now, mut p, at)
             Native.draw(c.hwnd, p.px, p.w.to_u64(), at)

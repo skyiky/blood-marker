@@ -7,11 +7,16 @@ const WEAK_BOTTOM: u32 = 0x2c2124
 const WEAK_TEXT: u32 = 0xb3a4a8
 /// How tall a badge is, and the numbers on it.
 const BADGE: f64 = 20.0
-const TALL: f64 = 12.0
+const TALL: f64 = 11.5
 /// How far the brush goes to the left and right of what's written on it, and to each side of its middle.
 const BEFORE: f64 = 7.0
 const AFTER: f64 = 9.0
-const BROAD: f64 = 9.0
+const BROAD: f64 = 11.1
+/// The sine and cosine of the stroke's angle, about 8 degrees uphill. What's written on it stays upright.
+const SLANT: f32 = 0.139
+const LEVEL: f32 = 0.99
+/// How far the corners of the stroke and its glow can reach out of the badge.
+const GLOW: f64 = 11.0
 
 /// A small window with the number of a mark, which you can click.
 struct Tag {
@@ -33,13 +38,11 @@ fn badge_wide(text: str, k: f64) -> f64 { (letters_wide(text, TALL) + BEFORE + A
 fn draw_badge(mut to: Canvas, text: str, x: f64, y: f64, k: f64, weak: bool, bright: f64) {
     let half = letters_wide(text, TALL) / 2.0
     let mid = P { x: x + (BEFORE + half) * k, y: y + BADGE * k / 2.0 }
-    let at = touched(to, x - 7.0 * k, y - 7.0 * k, x + badge_wide(text, k) + 7.0 * k, y + (BADGE + 7.0) * k)
+    let at = touched(to, x - GLOW * k, y - GLOW * k, x + badge_wide(text, k) + GLOW * k, y + (BADGE + GLOW) * k)
     let c = new_canvas(at.w, at.h)
     let o = P { x: mid.x - at.x.to_f64(), y: mid.y - at.y.to_f64() }
     dab_brush(mut c, o, half, k, if weak { weak_tones() } else { tones() })
-    // Some letters have a tail.
-    let up = if text.contains("g") || text.contains("j") || text.contains("p") || text.contains("q") || text.contains("y") { 1.6 * k } else { 0.0 }
-    draw_letters(mut c, text, P { x: o.x, y: o.y - up }, TALL * k, rgb(if weak { 0xf3dce0 } else { 0xfff4f6 }))
+    draw_letters(mut c, text, o, TALL * k, rgb(if weak { 0xf3dce0 } else { 0xfff4f6 }))
     if bright < 1.0 { for i in 0..c.px.len() { let (p, sum) = (c.px[i], 0u32); for n in 0..4u32 { sum = sum | ((p >> n * 8 & 255).to_f64() * bright).to_u32() << n * 8 }; c.px[i] = sum } }
     lay_over(mut to, c, at.x, at.y)
 }
@@ -51,17 +54,25 @@ fn bristle(t: f32, half: f32) -> (f32, f32) {
     (0.0 - half - BEFORE.to_f32() + round + 0.8 * (0.75 * noise(t * 0.8, 1.0) + 0.25 * noise(t * 1.8, 5.0)), half + AFTER.to_f32() + 0.8 - round - 2.7 * (0.74 * noise(t * 0.7, 2.0) + 0.26 * noise(t * 1.6, 6.0)))
 }
 
+/// A point on the badge, measured along the stroke and across it.
+fn on_stroke(x: f32, y: f32) -> (f32, f32) { (x * LEVEL - y * SLANT, y * LEVEL + x * SLANT) }
+
+/// How far a point on the stroke is from its ends and from its sides, below zero if it's inside.
+fn stroke_edges(s: f32, t: f32, half: f32) -> (f32, f32) {
+    let (from, to) = bristle(t, half)
+    // The ends are slanted where bristles differ, so what's left of it is nearer than it looks along the stroke.
+    let (from2, to2) = bristle(t + 0.2, half)
+    let (a, b) = ((from2 - from) * 5.0, (to2 - to) * 5.0)
+    (std.f32.max((from - s) / std.f32.sqrt(1.0 + a * a), (s - to) / std.f32.sqrt(1.0 + b * b)), std.f32.abs(t) - BROAD.to_f32() + 0.35 * noise(s * 0.45, if t < 0.0 { 9.0 } else { 12.0 }))
+}
+
 /// One short stroke of a flat brush around `mid`, a bit rough where it lifts off.
 fn dab_brush(mut to: Canvas, mid: P, half: f64, k: f64, colors: Vec<Tone>) {
     let (scale, broad, h) = (k.to_f32(), BROAD.to_f32(), half.to_f32())
     for v in 0..to.h { for u in 0..to.w {
-        let (s, t) = ((u.to_f32() + 0.5 - mid.x.to_f32()) / scale, (v.to_f32() + 0.5 - mid.y.to_f32()) / scale)
-        let (from, to_end) = bristle(t, h)
-        // The ends are slanted where bristles differ, so what's left of it is nearer than it looks along the stroke.
-        let (from2, to2) = bristle(t + 0.2, h)
-        let (a, b) = ((from2 - from) * 5.0, (to2 - to_end) * 5.0)
-        let ends = std.f32.max((from - s) / std.f32.sqrt(1.0 + a * a), (s - to_end) / std.f32.sqrt(1.0 + b * b)) * scale
-        let sides = (std.f32.abs(t) - broad + 0.35 * noise(s * 0.45, if t < 0.0 { 9.0 } else { 12.0 })) * scale
+        let (s, t) = on_stroke((u.to_f32() + 0.5 - mid.x.to_f32()) / scale, (v.to_f32() + 0.5 - mid.y.to_f32()) / scale)
+        let edges = stroke_edges(s, t, h)
+        let (ends, sides) = (edges.0 * scale, edges.1 * scale)
         // The light runs along it as on a line, and fades towards its ends.
         let wet = 0.85 * unit((0.0 - ends) / (3.0 * scale))
         if ends < -0.5 { ends = 4.0 * ends + 1.5 }
@@ -71,7 +82,7 @@ fn dab_brush(mut to: Canvas, mid: P, half: f64, k: f64, colors: Vec<Tone>) {
         let far = (s + h + BEFORE.to_f32()) / (2.0 * h + (BEFORE + AFTER).to_f32())
         let tone = 0.2 + 0.68 * unit(far) + 0.16 * (noise(s * 0.08, t * 1.7 + 20.0) - 0.5)
         let up: f32 = if t < 0.0 { -1.0 } else { 1.0 }
-        let l = lay(Spot { edge, r: 5.0 * scale, nx: 0.0, ny: up, tone, wet, at: 0.0 }, Laid {}, u, v, halo_of(k), k, colors)
+        let l = lay(Spot { edge, r: 5.0 * scale, nx: SLANT * up, ny: LEVEL * up, tone, wet, at: 0.0 }, Laid {}, u, v, halo_of(k), k, colors)
         if l.a >= 0.002 { to.px[(v * to.w + u).to_u64()] = ((l.a * 255.0 + 0.5).to_u32() << 24) | ((l.r + 0.5).to_u32() << 16) | ((l.g + 0.5).to_u32() << 8) | (l.b + 0.5).to_u32() }
     } }
 }
@@ -81,7 +92,7 @@ fn weak_tones() -> Vec<Tone> { tones().map({ t => Tone { r: 0.45 * t.r + 76.0, g
 
 /// A badge by itself, with room for its glow.
 fn tag_picture(text: str, k: f64, weak: bool) -> Canvas {
-    let room = std.f64.ceil(7.0 * k)
+    let room = std.f64.ceil(GLOW * k)
     let c = new_canvas((std.f64.ceil(badge_wide(text, k)) + 2.0 * room).to_i32(), (std.f64.ceil(BADGE * k) + 2.0 * room).to_i32())
     draw_badge(mut c, text, room, room, k, weak, 1.0)
     c

@@ -1,0 +1,32 @@
+namespace pen
+
+/// The smallest gap between what's written on a badge and the edge of its stroke, in the badge's own units. It's below
+/// zero if something sticks out.
+fn gap_on(text: str) -> f64 {
+    let half = (letters_wide(text, TALL) / 2.0).to_f32()
+    let rim: Vec<P> = []
+    let broad = BROAD.to_f32()
+    for i in 0..=210u64 {
+        let t = (i.to_f32() / 105.0 - 1.0) * broad
+        let (from, to) = bristle(t, half)
+        rim.push(P { x: from.to_f64(), y: t.to_f64() })
+        rim.push(P { x: to.to_f64(), y: t.to_f64() })
+    }
+    // The sides are at most this rough.
+    for i in 0..=300u64 { let x = (i.to_f64() / 150.0 - 1.0) * (half.to_f64() + 7.0); rim.push(P { x, y: BROAD - 0.35 }); rim.push(P { x, y: 0.35 - BROAD }) }
+    let least: f64 = 1000.0
+    for sides in letter_sides(text, P {}, TALL) { for side in sides {
+        let (s, t) = on_stroke(side.0.x.to_f32(), side.0.y.to_f32())
+        let (ends, across) = stroke_edges(s, t, half)
+        if ends > 0.0 || across > 0.0 { return -1.0 }
+        for r in rim { least = std.f64.min(least, r.minus(P { x: s.to_f64(), y: t.to_f64() }).length()) }
+    } }
+    least
+}
+
+test "what's written on a badge keeps away from the edge" {
+    for n in ["×", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "12", "28", "40"] { assert gap_on(n) >= 4.0 }
+    for n in ["1", "2", "3", "4", "5", "6", "7", "8", "9"] { for c in "abcdef".chars() { assert gap_on("$n${std.text.from_scalar(c)}") >= 3.5 } }
+    // Letters with a tail, and longer names.
+    for n in ["1", "4", "8", "10"] { for c in "abcdefghijklmnopqrstuvwxyz".chars() { assert gap_on("$n${std.text.from_scalar(c)}") >= 1.7 } }
+}
