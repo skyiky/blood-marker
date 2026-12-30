@@ -1,6 +1,7 @@
 /// Starts the pen: its settings, its button and its icon.
 namespace pen
 
+const VERSION: str = "0.1.0"
 const FONTS: str = "OpenMono\nCascadia Mono\nConsolas"
 const NAMES: str = "PAUSE 19,CAPSLOCK 20,SPACE 32,PAGEUP 33,PAGEDOWN 34,END 35,HOME 36,INSERT 45,DELETE 46,APPS 93,NUMLOCK 144,SCROLL 145"
 
@@ -64,48 +65,54 @@ fn with_setting(text: str, name: str, value: str) -> str {
 fn change_setting(home: str, name: str, value: str) needs { std.sys.Fs } { std.sys.Fs.write_atomic("$home\\settings.txt", std.bytes.of_str(with_setting(settings_of(home), name, value))) catch { std.sys.IoError { .. } => {} } }
 
 fn yes_no(on: bool) -> str { if on { "yes" } else { "no" } }
-/// A drop of blood for the tray.
-fn tray_icon() -> Canvas {
-    let c = new_canvas(64, 64)
-    draw_shape(mut c, drop_shape(10.0, 3.0, 44.0, 58.0), 0.0, rgb(RED))
+
+/// A drop of blood for the tray and the file, this many pixels wide.
+fn drop_icon(size: i32) -> Canvas {
+    let (c, k) = (new_canvas(size, size), size.to_f64() / 64.0)
+    draw_shape(mut c, drop_shape(10.0 * k, 3.0 * k, 44.0 * k, 58.0 * k), 0.0, rgb(RED))
     c
 }
 
-/// The pen as it starts, with the programs it uses. `user` is your own folder.
-fn new_app(home: str, user: str, data: str) -> App needs { World } {
-    let a = App { home: home.clone(), folder: user.clone(), hex: "$data\\hex\\bin\\hex.com", colors: tones() }
+/// The pen as it starts, with the programs it uses.
+fn new_app(home: str, places: Places) -> App needs { World } {
+    let a = App { home: home.clone(), folder: places.user.clone(), places: places.clone(), colors: tones() }
     std.sys.Fs.make_dir_all("$home\\marks") catch { std.sys.IoError { .. } => {} }
-    let own = "$user\\.opencode\\bin\\opencode.exe"
-    if std.sys.Fs.exists(own) catch { std.sys.IoError { .. } => false } { a.opencode = own }
-    a.hex_there = std.sys.Fs.exists(a.hex) catch { std.sys.IoError { .. } => false }
     let picks = std.sys.Fs.read_text(memory_path(a)) catch { std.sys.IoError { .. } => "[]", std.Malformed => "[]" }
     a.memory = std.json.decode<Vec<Choice>>(picks) catch { std.json.Bad { .. } => [] }
     let _ = Native.type_start(std.bytes.of_str(FONTS))
     clear_home(a)
-    // The microphone that's chosen in Hex.
-    if a.hex_there { let line = "${a.hex}\nsettings\nget\nmicrophone"; run(mut a, .Microphone, line, 0, "", "") }
+    find_programs(mut a)
     a
 }
 
-fn run_pen(home: str, user: str, data: str) needs { World } {
+fn run_pen(places: Places) needs { World } {
     if Native.begin(std.bytes.of_str("BloodMarker")) == 0 { return }
-    let a = new_app(home, user, data)
+    let where = Places { pen: folder_of(pen_path()), ..places.clone() }
+    let home = home_of(where)
+    let a = new_app(home, where)
     Native.crashes(std.bytes.of_str("$home\\log.txt"))
+    let first = setting(settings_of(home), "button", "").is_empty()
     // So that there's something to change.
     for (name, usual) in [("button", "forward"), ("check", "yes"), ("sound", "yes")] { if setting(settings_of(home), name, "").is_empty() { change_setting(home, name, usual) } }
     let chosen = settings_of(home)
     a.checks = setting(chosen, "check", "yes") != "no"
     a.cues = setting(chosen, "sound", "yes") != "no"
     Native.voice_cue(flag(a.cues))
-    let b = buttons_of(setting(chosen, "button", "forward"))
+    let button = setting(chosen, "button", "forward")
+    let b = buttons_of(button)
     let taken = Native.watch(b.sides, b.keys)
     if taken != 0 {
         let at = b.keys.find_index({ k => k == taken })
         b.wrong = if at is .Some(i) { "Another app uses ${b.names[i]}, so the pen doesn't listen to it. Choose another button in settings.txt." } else { "Windows doesn't let the pen see its buttons." }
     }
-    let icon = tray_icon()
-    Native.tray(icon.px, icon.w.to_u32(), std.bytes.of_str(b.wrong))
+    let (note, page) = greeting(button, first, a.lacks, a.hex_there)
+    if !b.wrong.is_empty() { note = b.wrong.clone(); page = HELP_SITE }
+    a.hint = page
+    let bad = !b.wrong.is_empty() || !a.lacks.is_empty()
+    let icon = drop_icon(64)
+    let _ = Native.login(3)
     show_ticks(a)
+    Native.tray(icon.px, icon.w.to_u32(), std.bytes.of_str("Blood Marker $VERSION"), std.bytes.of_str(note), flag(bad))
     while !a.done { go(mut a) }
     Native.unwatch()
     Native.tray_end()
@@ -114,8 +121,7 @@ fn run_pen(home: str, user: str, data: str) needs { World } {
 
 pub fn main() -> u8 needs { std.sys.Env } {
     let user = std.sys.Env.var("USERPROFILE") ?? "C:\\"
-    let home = "${std.sys.Env.var("LOCALAPPDATA") ?? user}\\BloodMarker"
-    let data = std.sys.Env.var("APPDATA") ?? user
-    provide { Native, std.sys.SystemFs, std.sys.Random.Live, std.tasks.PoolTasks } { run_pen(home, user, data) }
+    let places = Places { user: user.clone(), local: std.sys.Env.var("LOCALAPPDATA") ?? user.clone(), data: std.sys.Env.var("APPDATA") ?? user.clone() }
+    provide { Native, std.sys.SystemFs, std.sys.Random.Live, std.tasks.PoolTasks } { run_pen(places) }
     0
 }

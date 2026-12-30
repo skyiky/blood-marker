@@ -37,7 +37,10 @@ struct App {
     /// The folder for settings, the log and the pictures of open marks, and the one for new conversations.
     home: str = ""
     folder: str = ""
-    opencode: str = "opencode.exe"
+    places: Places = Places {}
+    opencode: str = ""
+    /// Why OpenCode can't be used, if it's missing or too old.
+    lacks: str = ""
     hex: str = ""
     hex_there: bool = false
     microphone: str = ""
@@ -84,6 +87,8 @@ struct App {
     tracked: f64 = 0.0
     rest_at: f64 = 0.0
     paused: bool = false
+    /// The page that a click on the message at the start opens.
+    hint: str = ""
     /// What was said waits on the card until you send it, and there's a sound when the microphone listens.
     checks: bool = true
     cues: bool = true
@@ -97,8 +102,9 @@ struct App {
     only: Area = Area {}
     speech: str = ""
     forgets: bool = false
-    /// Also for the try-out: cards leave the keyboard alone.
+    /// Also for the try-out: cards leave the keyboard alone, and the page that would've been opened.
     shy: bool = false
+    opened: str = ""
 }
 
 fn next_number(mut a: App) -> u64 { a.last_number += 1; a.last_number }
@@ -152,7 +158,7 @@ fn finished(mut a: App, c: Call, ok: bool, out: str, why: str) needs { World } {
     match c.what {
         .Talks => {
             a.talks_busy = false
-            a.talks_wrong = if ok { "" } else { why.clone() }
+            a.talks_wrong = if ok { "" } else if a.lacks.is_empty() { why.clone() } else { a.lacks.clone() }
             if ok { a.talks = if a.only_talk.is_empty() { talks_in(out) } else { [talk_in(out)] } }
             return
         }
@@ -165,6 +171,7 @@ fn finished(mut a: App, c: Call, ok: bool, out: str, why: str) needs { World } {
         .Writer => { if c.mark == a.chat.id { wrote_on(mut a, if ok { writer_in(out) } else { "" }) }; return }
         .Microphone => { if ok { a.microphone = trim_of(out.trim(), "\"") }; return }
         .Words => { understood(mut a, c, out, why); return }
+        .Version => { if ok { know_version(mut a, out) }; return }
         .Halt => { if !ok { log(a, why) }; return }
         .CatchWriter => { if c.mark == a.chat.id { caught(mut a, c, if ok { out.clone() } else { "" }) }; return }
         _ => {}
@@ -190,8 +197,10 @@ fn finished(mut a: App, c: Call, ok: bool, out: str, why: str) needs { World } {
     }
 }
 
-fn fetch_talks(mut a: App) needs { Native } {
+fn fetch_talks(mut a: App) needs { World } {
     if a.talks_busy { return }
+    if !a.lacks.is_empty() || !a.hex_there { find_programs(mut a); show_ticks(a) }
+    if !a.lacks.is_empty() { a.talks_wrong = a.lacks.clone(); return }
     a.talks_busy = true
     a.talks_wrong = ""
     a.talks_at = Native.now()
@@ -209,6 +218,7 @@ fn forget(mut a: App, id: str) { if a.chat.talk.id != id { a.follow.retain { f =
 /// Starts listening, if it isn't yet.
 fn listen(mut a: App) needs { Native } {
     if a.ears.job != 0 { return }
+    if !a.lacks.is_empty() { a.ears.trouble = a.lacks.clone(); return }
     a.ears.job = Native.job_start(std.bytes.of_str(opencode_command(a, listen_args())), 1)
     a.ears.ready = false
     a.ears.trouble = ""
@@ -467,13 +477,17 @@ fn menu(mut a: App, item: u32) needs { World } {
         3 => { let _ = Native.login(if Native.login(0) == 1 { 2 } else { 1 }) }
         4 => { a.paused = !a.paused; let _ = pen_abort(mut a); Native.pause(flag(a.paused)) }
         5 => a.done = true
+        6 => open_site(mut a, OPENCODE_SITE)
+        7 => open_site(mut a, HEX_SITE)
+        8 => open_site(mut a, HELP_SITE)
+        9 => { let page = a.hint.clone(); open_site(mut a, page) }
         _ => {}
     }
     show_ticks(a)
 }
 
-/// The menu's items in their order, from the lowest bit.
-fn show_ticks(a: App) needs { Native } { Native.tray_ticks(flag(a.checks) | flag(a.cues) << 1 | Native.login(0) << 2 | flag(a.paused) << 3) }
+/// The menu's items in their order, from the lowest bit, and further up what's missing.
+fn show_ticks(a: App) needs { Native } { Native.tray_ticks(flag(a.checks) | flag(a.cues) << 1 | Native.login(0) << 2 | flag(a.paused) << 3 | flag(!a.lacks.is_empty()) << 8 | flag(!a.hex_there) << 9) }
 
 fn take_event(mut a: App, e: Event) needs { World } {
     let at = P { x: e.x.to_f64(), y: e.y.to_f64() }

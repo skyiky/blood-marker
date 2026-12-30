@@ -29,7 +29,7 @@ struct Message {
 }
 
 /// What a request is for. Those that start with `Catch` find out what happened while the pen wasn't listening.
-@derive(Copy, Eq) enum What { Talks, Known, Create, Move, Running, Teach, Send, Unsend, Unsent, Halt, Writer, Reply, CatchRunning, CatchWriter, CatchPermissions, CatchForms, CatchText, Microphone, Words }
+@derive(Copy, Eq) enum What { Talks, Known, Create, Move, Running, Teach, Send, Unsend, Unsent, Version, Halt, Writer, Reply, CatchRunning, CatchWriter, CatchPermissions, CatchForms, CatchText, Microphone, Words }
 
 /// A background program that will answer.
 struct Call {

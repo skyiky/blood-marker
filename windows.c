@@ -354,9 +354,40 @@ uint64_t pen_paste(uint8_t *out, size_t cap) {
     return n;
 }
 
-// mode 0 asks, 1 turns on, 2 turns off. Returns whether the pen starts with Windows.
+// Where the pen itself is.
+uint64_t pen_self(uint8_t *out, size_t cap) {
+    wchar_t path[TEXT_CAP];
+    DWORD n = GetModuleFileNameW(NULL, path, TEXT_CAP);
+    return n && n < TEXT_CAP ? narrow(path, out, cap) : 0;
+}
+
+// Where a program is that Windows knows by name, if it does.
+uint64_t pen_find(const uint8_t *name, size_t n, uint8_t *out, size_t cap) {
+    wchar_t want[TEXT_CAP], path[TEXT_CAP];
+    widen(name, n, want, TEXT_CAP);
+    DWORD got = SearchPathW(NULL, want, NULL, TEXT_CAP, path, NULL);
+    return got && got < TEXT_CAP ? narrow(path, out, cap) : 0;
+}
+
+// Opens a page in the browser.
+void pen_open(const uint8_t *address, size_t n) {
+    wchar_t at[TEXT_CAP];
+    widen(address, n, at, TEXT_CAP);
+    ShellExecuteW(NULL, L"open", at, NULL, NULL, SW_SHOWNORMAL);
+}
+
+// mode 0 asks, 1 turns on, 2 turns off, 3 corrects it if the pen was moved. Returns whether the pen starts with Windows.
 uint32_t pen_login(uint32_t mode) {
     static const wchar_t kRun[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", kName[] = L"BloodMarker";
+    if (mode == 3) {
+        wchar_t old[TEXT_CAP] = L"";
+        DWORD size = sizeof old - sizeof(wchar_t);
+        if (RegGetValueW(HKEY_CURRENT_USER, kRun, kName, RRF_RT_REG_SZ, NULL, old, &size) == ERROR_SUCCESS) {
+            wchar_t *path = old[0] == '"' ? old + 1 : old, *end = wcschr(path, '"');
+            if (end) *end = 0;
+            if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) mode = 1;
+        }
+    }
     if (mode == 1) {
         wchar_t cmd[TEXT_CAP + 2] = L"\"";
         DWORD n = GetModuleFileNameW(NULL, cmd + 1, TEXT_CAP);
@@ -374,13 +405,18 @@ static volatile LONG g_ticks; // of the menu's items, the first one in the lowes
 
 static LRESULT CALLBACK tray_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == g_taskbar && m) Shell_NotifyIconW(NIM_ADD, &g_icon); // Explorer started again
+    if (m == WM_ICON && l == NIN_BALLOONUSERCLICK) tell(EV_MENU, 9, NULL, 0, 0);
     if (m == WM_ICON && (l == WM_RBUTTONUP || l == WM_LBUTTONUP)) {
         POINT p;
         GetCursorPos(&p);
         HMENU menu = CreatePopupMenu();
         static const wchar_t *const kItems[] = {L"Check my words before sending", L"Sounds when listening starts and ends", L"Start with Windows", L"Pause", L"Quit"};
+        // What's missing comes first.
+        if (g_ticks & 0x100) AppendMenuW(menu, 0, 6, L"Get OpenCode, which the pen needs...");
+        if (g_ticks & 0x200) AppendMenuW(menu, 0, 7, L"Get Hex, to talk instead of typing...");
+        if (g_ticks & 0x300) AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
         for (int i = 0; i < 5; i++) {
-            if (i == 3) AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+            if (i == 3) { AppendMenuW(menu, MF_SEPARATOR, 0, NULL); AppendMenuW(menu, 0, 8, L"How to use it"); }
             AppendMenuW(menu, g_ticks >> i & 1 ? MF_CHECKED : 0, (UINT_PTR)i + 1, kItems[i]);
         }
         SetForegroundWindow(h); // or the menu wouldn't close by clicking elsewhere
@@ -404,14 +440,16 @@ static DWORD WINAPI tray_thread(void *arg) {
     return 0;
 }
 
-void pen_tray(const uint32_t *px, size_t n, uint32_t size, const uint8_t *note, size_t note_n) {
+// `note` is a message to show, which warns if it's `bad`. A click on it is item 9 of the menu.
+void pen_tray(const uint32_t *px, size_t n, uint32_t size, const uint8_t *name, size_t name_n, const uint8_t *note, size_t note_n, uint32_t bad) {
     if (n < (size_t)size * size) return;
     HBITMAP color = CreateBitmap((int)size, (int)size, 1, 32, px), mask = CreateBitmap((int)size, (int)size, 1, 1, NULL);
-    g_icon = (NOTIFYICONDATAW){.cbSize = sizeof g_icon, .uID = 1, .uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP, .uCallbackMessage = WM_ICON, .szTip = L"Blood Marker"};
+    g_icon = (NOTIFYICONDATAW){.cbSize = sizeof g_icon, .uID = 1, .uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP, .uCallbackMessage = WM_ICON};
     g_icon.hIcon = CreateIconIndirect(&(ICONINFO){.fIcon = TRUE, .hbmColor = color, .hbmMask = mask});
     DeleteObject(color);
     DeleteObject(mask);
-    if (note_n) { g_icon.uFlags |= NIF_INFO; g_icon.dwInfoFlags = NIIF_WARNING; wcscpy_s(g_icon.szInfoTitle, 64, L"Blood Marker"); widen(note, note_n, g_icon.szInfo, 256); }
+    widen(name, name_n, g_icon.szTip, 128);
+    if (note_n) { g_icon.uFlags |= NIF_INFO; g_icon.dwInfoFlags = bad ? NIIF_WARNING : NIIF_INFO; wcscpy_s(g_icon.szInfoTitle, 64, L"Blood Marker"); widen(note, note_n, g_icon.szInfo, 256); }
     start_thread(tray_thread, NULL);
 }
 

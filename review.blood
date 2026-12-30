@@ -215,7 +215,12 @@ fn picked(mut a: App, id: u64, n: u64) needs { World } {
     if a.chat.choosing == id {
         a.chat.choosing = 0
         if n < a.chat.offered.len() { let to = a.chat.offered[n].clone(); redirect(mut a, to) }
-    } else if first && !a.chat.trouble.is_empty() { try_again(mut a) }
+    } else if first && !a.chat.trouble.is_empty() {
+        // The same can go wrong again, and then you can pick it again.
+        a.marks[i].card.picked = .None
+        a.marks[i].card.stale = true
+        if !a.lacks.is_empty() && n == 0 { open_site(mut a, OPENCODE_SITE) } else { try_again(mut a) }
+    }
     else if first && need_now(a.chat, Native.now()).is_some() { fill_need(mut a, reply, .Some(n)) }
     else { send_cards(mut a, [(id, reply)], id) }
 }
@@ -255,7 +260,7 @@ fn view_of(a: App, m: Mark, now: f64) -> View {
     let (v, first) = (View { remark: m.asked.clone() }, boss(a) == m.id)
     if first && !c.trouble.is_empty() {
         v.text = c.trouble.clone()
-        if !(c.again is .None) { v.replies = ["Try again"] }
+        if !a.lacks.is_empty() { v.replies = ["Get OpenCode", "Try again"] } else if !(c.again is .None) { v.replies = ["Try again"] }
         return v
     }
     if first && need_now(c, now) is .Some(n) {

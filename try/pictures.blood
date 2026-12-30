@@ -71,6 +71,31 @@ fn save_picture(c: Canvas, path: str) needs { std.sys.Fs } {
     std.sys.Fs.write_atomic(path, out) catch { std.sys.IoError { .. } => {} }
 }
 
+/// Saves the drop as an icon file, in all sizes that Windows shows.
+fn save_icon(path: str) needs { std.sys.Fs } {
+    let (out, body): (Vec<u8>, Vec<u8>) = ([], [])
+    let sizes: Vec<i32> = [16, 20, 24, 32, 40, 48, 64, 128]
+    for v in [0u32, 1, sizes.len().to_u32()] { out.push((v & 255).to_u8()); out.push(0) }
+    for n in sizes {
+        let (c, from) = (drop_icon(n), body.len())
+        for v in [40u32, n.to_u32(), 2 * n.to_u32(), 0x200001, 0, 0, 0, 0, 0, 0] { body.push_u32_le(v) }
+        for y in 0..n { for x in 0..n {
+            let p = c.px[((n - 1 - y) * n + x).to_u64()]
+            let a = p >> 24
+            let whole = a << 24
+            if a > 0 { for k in 0..3u32 { whole = whole | std.num.min(255u32, ((p >> k * 8 & 255) * 255 + a / 2) / a) << k * 8 } }
+            body.push_u32_le(whole)
+        } }
+        // The mask, which nothing looks at anymore.
+        for _ in 0..n * ((n + 31) / 32) { body.push_u32_le(0) }
+        for v in [n.to_u32(), n.to_u32(), 0, 0, 1, 0, 32, 0] { out.push(v.to_u8()) }
+        out.push_u32_le((body.len() - from).to_u32())
+        out.push_u32_le((6 + 16 * sizes.len() + from).to_u32())
+    }
+    for b in body { out.push(b) }
+    std.sys.Fs.write_atomic(path, out) catch { std.sys.IoError { .. } => {} }
+}
+
 /// The same marks as they are drawn and as they settle, on white and on black.
 fn ink_picture() -> Canvas needs { std.tasks.Tasks } {
     let c = new_canvas(1600, 1080)
@@ -180,7 +205,7 @@ fn example_picture() -> Canvas needs { Native, Try, std.tasks.Tasks } {
 /// Whether the microphone and Hex work: records for four seconds, and says how loud it got and what Hex understood.
 fn microphone(dir: str, data: str) -> str needs { World, std.sys.Stdio } {
     let _ = Native.begin(std.bytes.of_str("BloodMarkerTry"))
-    let a = new_app("$dir\\data", dir, data)
+    let a = new_app("$dir\\data", Places { user: dir.clone(), data: data.clone() })
     if !a.hex_there { return "Hex isn't there." }
     while !a.calls.is_empty() { Native.wait(20); take_answers(mut a, Native.now()) }
     a.marks.push(Mark { id: 1 })

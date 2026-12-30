@@ -1,0 +1,104 @@
+/// Where the pen keeps its things, and where OpenCode and Hex are.
+namespace pen
+
+const OPENCODE_SITE: str = "https://opencode.ai/docs/"
+const HEX_SITE: str = "https://hex.kitlangton.com"
+const HELP_SITE: str = "https://github.com/skyiky/blood-marker#readme"
+const NO_OPENCODE: str = "OpenCode isn't installed."
+
+/// Your own folder, the two where programs keep things, and the one the pen is in.
+struct Places { user: str = "", data: str = "", local: str = "", pen: str = "" }
+
+fn folder_of(path: str) -> str {
+    let end = path.len()
+    while end > 0 && path.byte(end - 1) != 92 { end -= 1 }
+    if end == 0 { "" } else { path[0..end - 1].clone() }
+}
+
+fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false } }
+
+fn pen_path() -> str needs { Native } {
+    let buf = std.Vec.filled<u8>(4096, 0)
+    let n = Native.own_path(mut buf)
+    std.text.from_utf8_lossy(buf.view_of()[0..n])
+}
+
+fn known_program(name: str) -> str needs { Native } {
+    let buf = std.Vec.filled<u8>(4096, 0)
+    let n = Native.find(std.bytes.of_str(name), mut buf)
+    std.text.from_utf8_lossy(buf.view_of()[0..n])
+}
+
+/// The folder for settings and the rest: one next to the pen if you made that, so that it all can be carried along.
+fn home_of(p: Places) -> str needs { std.sys.Fs } {
+    let own = "${p.pen}\\BloodMarker"
+    if !p.pen.is_empty() && is_there(own) {
+        let usable = true
+        std.sys.Fs.make_dir_all("$own\\marks") catch { std.sys.IoError { .. } => usable = false }
+        if usable { return own }
+    }
+    "${p.local}\\BloodMarker"
+}
+
+/// A path from the settings, which can begin at the pen's folder.
+fn full_path(p: Places, path: str) -> str { if path.is_empty() || path.contains(":") || path.starts_with("\\") { path.clone() } else { "${p.pen}\\$path" } }
+
+/// Where OpenCode's own installer, its desktop app and npm put it.
+fn opencode_places(p: Places) -> Vec<str> { ["${p.user}\\.opencode\\bin\\opencode.exe", "${p.local}\\Programs\\ai.opencode.desktop\\opencode-cli.exe", "${p.data}\\npm\\node_modules\\@opencode\\cli\\bin\\opencode.exe"] }
+
+/// The path from the settings, or else the first of these that's there, or else what Windows finds by that name.
+fn program_at(a: App, name: str, places: Vec<str>, file: str) -> str needs { World } {
+    let chosen = full_path(a.places, setting(settings_of(a.home), name, ""))
+    if !chosen.is_empty() { return if is_there(chosen) { chosen } else { "" } }
+    for at in places { if is_there(at) { return at.clone() } }
+    known_program(file)
+}
+
+/// Looks for OpenCode and Hex. You can also install them while the pen runs.
+fn find_programs(mut a: App) needs { World } {
+    if a.opencode.is_empty() || !a.lacks.is_empty() {
+        let at = program_at(a, "opencode", opencode_places(a.places), "opencode.exe")
+        a.lacks = if at.is_empty() { NO_OPENCODE } else { "" }
+        a.opencode = at.clone()
+        if !at.is_empty() { run(mut a, .Version, "$at\n--version", 0, "", "") }
+    }
+    if !a.hex_there {
+        a.hex = program_at(a, "hex", ["${a.places.data}\\hex\\bin\\hex.com"], "hex.com")
+        a.hex_there = !a.hex.is_empty()
+        // The microphone that's chosen in Hex.
+        if a.hex_there { let line = "${a.hex}\nsettings\nget\nmicrophone"; run(mut a, .Microphone, line, 0, "", "") }
+    }
+}
+
+/// What's wrong with this version of OpenCode, if anything is.
+fn too_old(out: str) -> str {
+    let from = std.text.skip_bytes(out, 0, { b => !is_digit(b) })
+    let end = std.text.skip_bytes(out, from, { b => is_digit(b) || b == 46 })
+    let version = out[from..end].clone()
+    let first = std.text.parse_u64(version.split(".")[0]) ?? 2
+    if first < 2 { "The pen needs OpenCode 2, and you have $version." } else { "" }
+}
+
+/// OpenCode said which version it is.
+fn know_version(mut a: App, out: str) needs { World } {
+    a.lacks = too_old(out)
+    show_ticks(a)
+    if a.lacks.is_empty() { return }
+    let why = a.lacks.clone()
+    if !a.talks_wrong.is_empty() { a.talks_wrong = why.clone() }
+    if !a.chat.trouble.is_empty() { fail_chat(mut a, why, .Post) }
+}
+
+/// Opens a page. The try-out only remembers which.
+fn open_site(mut a: App, address: str) needs { Native } {
+    a.opened = address.clone()
+    if a.only.empty() && !address.is_empty() { Native.open(std.bytes.of_str(address)) }
+}
+
+/// What to say when the pen starts, and the page that a click on it opens. It's quiet if there's nothing new.
+fn greeting(button: str, first: bool, lacks: str, hex_there: bool) -> (str, str) {
+    let how = if first { "Hold ${if button == "forward" { "the mouse's forward button" } else { button.clone() }} and draw around anything on the screen. " } else { "" }
+    if !lacks.is_empty() { return ("${how}The pen needs OpenCode to answer, and it isn't installed. Click here to get it.", OPENCODE_SITE) }
+    if !first { return ("", "") }
+    if hex_there { ("${how}Click the drop of blood next to the clock for settings.", HELP_SITE) } else { ("${how}Then type what you want to know. To say it instead, click here to get Hex.", HEX_SITE) }
+}

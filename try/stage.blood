@@ -189,7 +189,7 @@ fn play(what: str, dir: str, data: str, show: bool) -> u8 needs { Lab } {
     let shown = show || what == "caps" || what == "mouse" || what == "key"
     if !shown { let code = Try.apart(); if code > 0 { return if code == 1 { 0 } else { 1 } } }
     if Native.begin(std.bytes.of_str("BloodMarkerTry")) == 0 { std.sys.Stdio.eprintln("Another try-out is running."); return 1 }
-    let s = Stage { a: new_app("$dir\\data", dir, data), dir: dir.clone(), shown }
+    let s = Stage { a: new_app("$dir\\data", Places { user: dir.clone(), data: data.clone() }), dir: dir.clone(), shown }
     s.a.forgets = true
     s.a.checks = false
     s.a.shy = true
@@ -201,7 +201,7 @@ fn play(what: str, dir: str, data: str, show: bool) -> u8 needs { Lab } {
     check(mut s, !to.is_empty(), "its own OpenCode runs")
     if !to.is_empty() {
         s.a.only_talk = to
-        s.page = Try.page(if what == "marks" || what == "several" || what == "review" || what == "erase" || what == "mouse" || what == "key" { 0 } else { 1 })
+        s.page = Try.page(if what == "marks" || what == "several" || what == "review" || what == "erase" || what == "absent" || what == "mouse" || what == "key" { 0 } else { 1 })
         pass(mut s, 0.6)
         if bounds_of_window(s.page) is .Some(b) { s.b = b.0 }
         let (_, k) = screen_at(s.b.x, s.b.y)
@@ -221,6 +221,7 @@ fn play(what: str, dir: str, data: str, show: bool) -> u8 needs { Lab } {
             "several" => several_test(mut s)
             "review" => review_test(mut s)
             "erase" => erase_test(mut s)
+            "absent" => absent_test(mut s)
             _ => mouse_test(mut s, what == "key")
         }
         note("${slowest(s)}, ${taken_now()}")
@@ -454,6 +455,36 @@ fn ring_now(mut s: Stage, p: Path, show: str) needs { Lab } {
     draw_mark(mut s, "quiet", p, 0.8, 0.9, show)
     let _ = until(mut s, 6.0, { s => settled_down(s) })
     pass(mut s, 0.3)
+}
+
+/// OpenCode isn't there at first, or it's too old.
+fn absent_test(mut s: Stage) needs { Lab } {
+    s.a.checks = true
+    let path = "${s.a.home}\\settings.txt"
+    change_setting(s.a.home, "opencode", "C:\\nowhere\\opencode.exe")
+    s.a.opencode = ""
+    find_programs(mut s.a)
+    check(mut s, s.a.lacks == NO_OPENCODE, "it knows that OpenCode is missing: ${s.a.lacks}")
+    ring_now(mut s, s.ring(), "")
+    type_on(mut s, "Answer with the word banana, and nothing else.")
+    press_on(mut s, KEY_ENTER, false, false)
+    pass(mut s, 0.5)
+    look(mut s, "a1-missing")
+    check(mut s, reads(s).contains("isn't installed") && offers(s, "Get OpenCode"), "the card says so: ${reads(s)} ${std.text.join(choices(s), " | ")}")
+    click(mut s, .Reply(0), 0.0)
+    pass(mut s, 0.4)
+    check(mut s, s.a.opened == OPENCODE_SITE, "and opens the page: ${s.a.opened}")
+    click(mut s, .Reply(1), 0.0)
+    pass(mut s, 0.5)
+    check(mut s, reads(s).contains("isn't installed") && offers(s, "Get OpenCode"), "trying again too early says it again")
+    know_version(mut s.a, "1.4.2")
+    pass(mut s, 0.3)
+    check(mut s, reads(s).contains("needs OpenCode 2"), "an old one: ${reads(s)}")
+    delete_file(path)
+    click(mut s, .Reply(1), 0.0)
+    answered(mut s, "once it's there, trying again")
+    check(mut s, std.text.ascii_lower_str(reads(s)).contains("banana"), "nothing got lost: ${reads(s)}")
+    esc(mut s)
 }
 
 /// Points at the number of a mark on the active card and clicks it.

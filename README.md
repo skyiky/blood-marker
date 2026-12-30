@@ -6,7 +6,29 @@ A marker pen for the whole Windows screen that talks to [OpenCode](https://openc
 
 [Watch the video](docs/blood-marker.mp4) (49 seconds, with sound, and [captions](docs/blood-marker.vtt)) to see why it exists and what it does.
 
-There's no download, so you [build it yourself](#build-and-run). It's a personal project, only tried on Windows 11, and not made by or connected to the makers of OpenCode, Blood or Hex.
+It's a personal project, only tried on Windows 11, and not made by or connected to the makers of OpenCode, Blood or Hex.
+
+## Get it
+
+1. Install [OpenCode 2](https://opencode.ai/docs/) and connect it to an AI model. Its desktop app is enough.
+2. To talk instead of typing, install [Hex](https://hex.kitlangton.com) and choose a speech model in it. You can also do this later.
+3. Download the zip file from the [latest release](https://github.com/skyiky/blood-marker/releases/latest), unpack it, and start `blood-marker.exe`. There's no installer.
+4. Hold the mouse's forward button and draw around something. If your mouse doesn't have one, [choose another button or a key](#the-pen-button).
+
+Windows may warn you the first time, because the file isn't signed. If you trust it, click **More info** and then **Run anyway**. Or [build it yourself](#build-it).
+
+It needs an x86-64 PC, not an ARM one. If OpenCode or Hex is missing, the pen says so and its menu has a link. It notices by itself once you've installed them.
+
+A drop of blood appears among the tray icons. Click it to change how the pen works:
+
+- **Check my words before sending:** without this, what you said is sent as soon as you let go.
+- **Sounds when listening starts and ends**
+- **Start with Windows**
+- **Pause** and **Quit**
+
+To remove the pen, turn off **Start with Windows**, quit it, and delete the file and the folder `%LOCALAPPDATA%\BloodMarker`.
+
+## Use it
 
 | Do this | To |
 | --- | --- |
@@ -47,33 +69,13 @@ They go to the conversation where the AI last started working, which is usually 
 
 If you picked different conversations for the pages in step 2 or 3, those say nothing, and it's the usual one.
 
-## Build and run
+## Settings
 
-```powershell
-git clone https://github.com/skyiky/blood-marker
-cd blood-marker
-.\build.ps1
-.\blood-marker.exe
-```
-
-This needs an x86-64 PC (not ARM) with:
-
-- [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22) in `%LOCALAPPDATA%\Programs\Blood`. Other versions may not work, because Blood still changes a lot.
-- [LLVM 23](https://github.com/llvm/llvm-project/releases) in `%LOCALAPPDATA%\Programs\LLVM-23`.
-- Visual Studio's C++ tools with the Windows SDK.
-- OpenCode, and [Hex](https://hex.kitlangton.com) with a speech model. Without Hex you can still mark and type.
-
-If Blood or LLVM is somewhere else, change the paths in `dev.ps1`. The build runs the tests first.
-A drop of blood appears among the tray icons. Right-click it to change how the pen works:
-
-- **Check my words before sending:** without this, what you said is sent as soon as you let go.
-- **Sounds when listening starts and ends**
-- **Start with Windows**
-- **Pause** and **Quit**
+They're in `%LOCALAPPDATA%\BloodMarker\settings.txt`, which is read when the pen starts.
 
 ### The pen button
 
-It's the `button` line in `%LOCALAPPDATA%\BloodMarker\settings.txt`, read when the pen starts:
+It's the `button` line:
 
 - `forward` or `back`: a quick click still does what it always did, and only holding it draws.
 - The name of a key, such as `F13` or `Pause`: the key does nothing else while the pen runs.
@@ -82,6 +84,34 @@ It's the `button` line in `%LOCALAPPDATA%\BloodMarker\settings.txt`, read when t
 Put commas between them to use more than one, such as `button = F13, CapsLock`. Side buttons that aren't listed are left alone.
 
 A key suits a mouse button that Windows doesn't know, such as the aim button (DPI Shift, G6) of a Logitech G502. In G HUB, give that button a command that presses F13.
+
+### Take it with you
+
+Make a folder called `BloodMarker` next to `blood-marker.exe`, and the pen keeps everything in there instead: settings, the conversations you picked, and its log. You can then carry both on a USB stick or in a synced folder. OpenCode and Hex still have to be on each PC, or in the same place on the stick.
+
+The pen looks for them where their installers put them. If they're somewhere else, add these lines. A path without a drive starts at the pen's folder.
+
+```
+opencode = tools\opencode.exe
+hex = D:\apps\hex\hex.com
+```
+
+## Build it
+
+```powershell
+git clone https://github.com/skyiky/blood-marker
+cd blood-marker
+.\build.ps1
+.\blood-marker.exe
+```
+
+This needs:
+
+- [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22) in `%LOCALAPPDATA%\Programs\Blood`. Other versions may not work, because Blood still changes a lot.
+- [LLVM 23](https://github.com/llvm/llvm-project/releases) in `%LOCALAPPDATA%\Programs\LLVM-23`.
+- Visual Studio's C++ tools with the Windows SDK.
+
+If Blood or LLVM is somewhere else, change the paths in `dev.ps1`. The build runs the tests first. `pack.ps1` also makes the zip file for a release. The version is in `main.blood`.
 
 ## How it works
 
@@ -118,6 +148,7 @@ The pen is one loop: it takes what happened, moves each mark along, and draws th
 | File | Contents |
 | --- | --- |
 | `main.blood` | Starting: settings, the button and the tray icon |
+| `places.blood` | Where the pen's things, OpenCode and Hex are, and what it says if they're missing |
 | `app.blood` | The loop, the pen button, background programs, listening to OpenCode, recordings |
 | `mark.blood` | One mark, from the first drop of ink until its card is closed |
 | `review.blood` | The open cards: which one is active, going between them, sending all of them |
@@ -152,13 +183,14 @@ Pictures of each step are saved to `blood-marker-try` in the temp folder, or to 
 | `several` | Makes several marks on one card |
 | `review` | Writes on several cards, sends them together, replies to two of them, and closes them. With `-show` it takes the keyboard. |
 | `erase` | Removes marks in every way. With `-show` it takes the keyboard. |
+| `absent` | Starts without OpenCode, then with one that's too old, and then with the right one |
 | `caps` | Taps and holds Caps Lock, together with F13. Quit the pen first, and leave the mouse alone. |
 | `mouse`, `key` | Uses real mouse and key presses, with the forward button or F13. Quit the pen first. Stops if you move the mouse. |
-| `ink`, `card`, `badges`, `picture` | Draws test marks, cards, badges, or the picture above |
+| `ink`, `card`, `badges`, `icon`, `picture` | Draws test marks, cards, badges, the file's icon, or the picture above |
 | `sound` | Plays the two sounds for listening, four times |
 | `speed` | Measures how long drawing takes |
 | `microphone` | Records you for four seconds, and says how loud that was and what Hex understood |
 
 ## License
 
-[MIT](LICENSE). The sounds are from [Hex](https://github.com/anomalyco/hex), also [MIT](sound/LICENSE).
+[MIT](LICENSE). The sounds are from [Hex](https://github.com/anomalyco/hex), also [MIT](sound/LICENSE). The download has the licenses of Blood's own parts too.

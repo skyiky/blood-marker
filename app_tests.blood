@@ -68,3 +68,25 @@ test "holding still is a point, and a small ring isn't" {
     for i in 0..60u64 { add_point(mut r, P { x: 100.0 + 14.0 * std.f64.cos(i.to_f64() * 0.105), y: 100.0 + 14.0 * std.f64.sin(i.to_f64() * 0.105) }, i.to_f64() * 0.01) }
     assert !only_point(r)
 }
+
+test "where things are" {
+    let p = Places { user: "C:\\Users\\me", data: "C:\\Users\\me\\AppData\\Roaming", local: "C:\\Users\\me\\AppData\\Local", pen: "E:\\pen" }
+    assert folder_of("E:\\pen\\blood-marker.exe") == "E:\\pen" && folder_of("nothing") == ""
+    assert opencode_places(p)[0] == "C:\\Users\\me\\.opencode\\bin\\opencode.exe"
+    assert full_path(p, "tools\\opencode.exe") == "E:\\pen\\tools\\opencode.exe" && full_path(p, "D:\\a.exe") == "D:\\a.exe" && full_path(p, "").is_empty()
+}
+
+test "an old OpenCode is noticed" {
+    assert too_old("opencode v2.7.0\n").is_empty() && too_old("3.0").is_empty() && too_old("what?").is_empty()
+    assert too_old("1.4.2").contains("1.4.2") && !too_old("0.9.1").is_empty()
+}
+
+test "what the pen says when it starts" {
+    assert greeting("forward", false, "", false).0.is_empty()
+    let new = greeting("forward", true, "", false)
+    assert new.0.contains("forward button") && new.1 == HEX_SITE && greeting("F13", true, "", true).0.contains("Hold F13")
+    let without = greeting("F13", false, NO_OPENCODE, true)
+    assert without.0.starts_with("The pen needs") && without.1 == OPENCODE_SITE
+    // Windows cuts longer ones.
+    assert greeting("forward", true, NO_OPENCODE, false).0.len() < 256 && new.0.len() < 256
+}
